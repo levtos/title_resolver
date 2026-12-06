@@ -77,6 +77,8 @@ class Viewing:
     row_count: int
     bookmark: int | float | None
     series_id: str | None = None
+    history_row_index: int = 0
+    history_first_time: datetime | None = None
 
 
 def normalize_cookie(header: str) -> str:
@@ -135,7 +137,7 @@ def _positive_number(value: Any) -> int | None:
 
 
 def parse_history(payload: Any) -> Viewing | None:
-    """Normalize the first row and distinguish repeated rows at the same time."""
+    """Select the newest valid Netflix row, retaining API order on ties."""
     try:
         activity = payload["jsonGraph"]["aui"]["viewingActivity"]
         if activity.get("$type") == "error":
@@ -147,15 +149,15 @@ def parse_history(payload: Any) -> Viewing | None:
             raise TypeError
         if not rows:
             return None
-        row = rows[0]
-        identifier = _positive_number(row["movieID"])
-        date = _positive_number(row["date"])
-        series = _text(row.get("seriesTitle"))
-        title = _text(row.get("episodeTitle")) or _text(row.get("title")) or series
-        if identifier is None or date is None or not title:
-            raise ValueError
-        timestamp = datetime.fromtimestamp(date / 1000, UTC)
-    except AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError:
+        valid = [
+            (index, row, normalized)
+            for index, row in enumerate(rows)
+            if (normalized := _history_row(row)) is not None
+        ]
+        index, row, (timestamp, identifier, title, series) = max(
+            valid, key=lambda item: item[2][0]
+        )
+    except AttributeError, KeyError, TypeError, ValueError:
         raise NetflixResponseError(
             "Netflix changed the viewing-history response"
         ) from None
@@ -192,7 +194,30 @@ def parse_history(payload: Any) -> Viewing | None:
         ),
         bookmark if type(bookmark) in (int, float) else None,
         str(series_id) if series_id else None,
+        index,
+        _history_time(rows[0]),
     )
+
+
+def _history_time(row: Any) -> datetime | None:
+    if not isinstance(row, dict) or (date := _positive_number(row.get("date"))) is None:
+        return None
+    try:
+        return datetime.fromtimestamp(date / 1000, UTC)
+    except ValueError, OverflowError, OSError:
+        return None
+
+
+def _history_row(row: Any) -> tuple[datetime, int, str, str] | None:
+    timestamp = _history_time(row)
+    if (
+        timestamp is None
+        or (identifier := _positive_number(row.get("movieID"))) is None
+    ):
+        return None
+    series = _text(row.get("seriesTitle"))
+    title = _text(row.get("episodeTitle")) or _text(row.get("title")) or series
+    return (timestamp, identifier, title, series) if title else None
 
 
 def exact_episode(

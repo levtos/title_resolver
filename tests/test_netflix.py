@@ -66,6 +66,17 @@ def test_title_type_and_same_timestamp_repeat():
     assert parse_history(history({**row, "type": "movie"})).content_type == "movie"
 
 
+def test_selects_latest_timestamp_from_unsorted_rows_and_keeps_api_order_on_ties():
+    old = {"movieID": 1, "date": 1796500000000, "title": "Old"}
+    latest = {"movieID": 2, "date": 1796500480000, "title": "Latest"}
+    result = parse_history(
+        history(old, {"date": 1796500500000}, latest, {**latest, "movieID": 3})
+    )
+    assert result.content_id == "2"
+    assert result.history_row_index == 2
+    assert result.history_first_time < result.history_time
+
+
 def test_distinguishes_invalid_and_empty_history():
     assert parse_history(history()) is None
     with pytest.raises(NetflixResponseError):

@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.3.2
+
+- Zeigt bei aktiver Netflix-App den jüngsten Eintrag des konfigurierten Profils, einschließlich Netflix-Menü und Pause.
+- Wählt innerhalb der empfangenen Historie nach Zeitstempel und zeigt die ausgewählte Zeile sowie den Zeitstempel der ersten Zeile in der Diagnose.
+- Kennzeichnet die Metadaten als `profile_history`.
+
 ## 0.3.1
 
 - Verspätete Apple-TV-Signale können beim beobachteten Start bis zu 60 Sekunden früher datierte Netflix-Ereignisse zuordnen. Baseline, bestätigte Sitzungsgrenzen und Neustart-Schutz bleiben wirksam.

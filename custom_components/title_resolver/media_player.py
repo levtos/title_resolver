@@ -85,9 +85,9 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             "provider": NETFLIX,
             "profile": self._profile,
             "reference_entity": self.coordinator.reference,
-            "attribution": "correlated" if item else None,
+            "attribution": "profile_history" if item else None,
             "metadata_quality": (
-                "stale" if coordinator.poll_error else playback.quality
+                "stale" if coordinator.poll_error else "profile_history"
             )
             if item
             else None,
@@ -97,16 +97,11 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             "last_successful_poll": last_success.isoformat() if last_success else None,
             "poll_interval_seconds": coordinator.poll_interval,
             "retry_in_seconds": coordinator.retry_in_seconds,
-            "baseline_available": playback.baseline is not None,
             "candidate_decision": playback.decision,
-            "candidate_history_time": playback.candidate_history_time.isoformat()
-            if playback.candidate_history_time
-            else None,
-            "local_start_boundary": playback.earliest.isoformat()
-            if playback.earliest
-            else None,
-            "local_playback_started_at": playback.started.isoformat()
-            if playback.started
+            "candidate_history_time": item.history_time.isoformat() if item else None,
+            "history_selected_row": item.history_row_index + 1 if item else None,
+            "history_first_row_time": item.history_first_time.isoformat()
+            if item and item.history_first_time
             else None,
             "poll_error": coordinator.poll_error,
             "discarded_responses": coordinator.discarded_responses,

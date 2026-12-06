@@ -88,7 +88,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
 
     @callback
     def async_start(self) -> None:
-        """Listen to Apple TV state changes and start a baseline if appropriate."""
+        """Listen to Apple TV state changes and load history when Netflix is active."""
         self._entry.async_on_unload(self.async_stop)
         if not self.reference:
             return
@@ -116,7 +116,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     def _update_context(self, state: State | None) -> None:
         local_state = state.state if state else "unknown"
         selected = context(state)
-        if selected[0] != "outside":
+        if selected != "outside":
             app = "netflix"
         elif local_state in {"off", "standby"}:
             app = "inactive"
@@ -129,15 +129,9 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 else "unknown"
             )
         state_changed = (local_state, app) != (self.reference_state, self.reference_app)
-        observed_start = self.reference_state not in {"unknown", "unavailable"}
         self.reference_state = local_state
         self.reference_app = app
-        changed = self.playback.change(
-            *selected,
-            dt_util.utcnow(),
-            confirmed_outside=app in {"inactive", "other"},
-            observed_start=observed_start,
-        )
+        changed = self.playback.change(selected)
         if changed or state_changed:
             self.data = self._observation()
             self.async_update_listeners()
@@ -176,10 +170,11 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._timer = None
 
     def _should_poll(self) -> bool:
-        return not (self._closed or self._auth_failed) and self.playback.phase in {
-            "playing",
-            "menu",
-        }
+        return not (self._closed or self._auth_failed) and (
+            self.playback.phase in {"playing", "menu"}
+            or self.playback.phase == "paused"
+            and not self.playback.has_history_response
+        )
 
     @callback
     def _schedule(self, delay: float) -> None:
@@ -228,7 +223,6 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         if not self._should_poll():
             return self.data
         generation = self.playback.generation
-        phase = self.playback.phase
         try:
             item = await self._client.history(self._profile_id)
         except NetflixError as error:
@@ -265,12 +259,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         # HA may have written the new state before delivering the queued callback.
         self._update_context(self.hass.states.get(self.reference))
         now = dt_util.utcnow()
-        menu_to_play = (
-            phase == "menu"
-            and self.playback.phase == "playing"
-            and self.playback.generation == generation + 1
-        )
-        if generation != self.playback.generation and not menu_to_play:
+        if generation != self.playback.generation:
             self.discarded_responses += 1
             return self._observation(now)
         self._failures = 0
@@ -334,5 +323,5 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 season=numbers[0] or item.season,
                 episode=item.episode or numbers[1],
             )
-            self.playback.accepted = self.playback.item = enriched
+            self.playback.item = enriched
             self.async_set_updated_data(self._observation())

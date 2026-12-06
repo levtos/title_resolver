@@ -117,12 +117,13 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     queue.append(first)
     hass.states.async_set(REFERENCE, "idle", {"app_id": "com.netflix.Netflix"})
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert "media_title" not in hass.states.get(ENTITY).attributes
+    assert hass.states.get(ENTITY).attributes["media_title"] == "A new episode"
+    assert hass.states.get(ENTITY).attributes["attribution"] == "profile_history"
     assert len(calls) == 3
 
     row = _row()
     row.pop("episodeNumber")
-    fresh = Response(json.dumps(history(row)))
+    fresh = Response(json.dumps(history(baseline, row)))
     catalog = {
         "video": {
             "type": "show",
@@ -147,6 +148,10 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert state.attributes["media_content_id"] == "81234567"
     assert state.attributes["media_season"] == 2
     assert state.attributes["media_episode"] == 8
+    assert state.attributes["history_selected_row"] == 2
+    assert datetime.fromisoformat(
+        state.attributes["history_first_row_time"]
+    ) < datetime.fromisoformat(state.attributes["candidate_history_time"])
     assert calls[-1][:2] == ("GET", METADATA)
     assert calls[-1][2]["params"]["movieid"] == "81234560"
     assert calls[-1][2]["headers"]["Cookie"] == TEST_SESSION
@@ -165,8 +170,8 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(ENTITY).state == "idle"
-    assert hass.states.get(ENTITY).attributes["observed_at"] is None
-    assert "media_title" not in hass.states.get(ENTITY).attributes
+    assert hass.states.get(ENTITY).attributes["observed_at"] is not None
+    assert hass.states.get(ENTITY).attributes["attribution"] == "profile_history"
 
     # A previous-session request can complete after leaving Netflix.
     pending = hass.loop.create_future()
@@ -238,7 +243,6 @@ async def test_playing_during_menu_request_and_loss_of_reference(hass, netflix_h
     row = _row()
     row["date"] -= 38000
     current = Response(json.dumps(history(row)))
-    queue.append(current)
     pending.set_result(current)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get(ENTITY)
@@ -246,20 +250,14 @@ async def test_playing_during_menu_request_and_loss_of_reference(hass, netflix_h
     assert state.attributes["poll_interval_seconds"] == 9
     assert state.attributes["reference_app"] == "netflix"
     assert state.attributes["last_successful_poll"] is not None
-    assert state.attributes["baseline_available"] is False
-    candidate_time = datetime.fromisoformat(state.attributes["candidate_history_time"])
-    boundary = datetime.fromisoformat(state.attributes["local_start_boundary"])
-    local_start = datetime.fromisoformat(state.attributes["local_playback_started_at"])
-    assert boundary < candidate_time < local_start
-
     older = _row(number=81234569)
     older["date"] -= 120000
     queue.append(Response(json.dumps(history(older))))
     await entry.runtime_data.async_request_refresh()
-    rejected = hass.states.get(ENTITY).attributes
-    assert rejected["candidate_decision"] == "before_local_start"
-    assert datetime.fromisoformat(rejected["candidate_history_time"]) < boundary
-    assert rejected["media_content_id"] == str(row["movieID"])
+    snapshot = hass.states.get(ENTITY).attributes
+    assert snapshot["candidate_decision"] == "accepted"
+    assert snapshot["media_content_id"] == str(older["movieID"])
+    assert snapshot["attribution"] == "profile_history"
 
     queue.append(Response(status=503))
     await entry.runtime_data.async_request_refresh()
