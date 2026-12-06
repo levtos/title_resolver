@@ -80,6 +80,8 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         return {
             "provider": NETFLIX,
             "profile": self._profile,
+            "reference_entity": self.coordinator.reference,
+            "attribution": "correlated" if item else None,
             "history_date": item.history_time.isoformat() if item else None,
             "observed_at": observed.isoformat() if observed else None,
             "netflix_url": f"https://www.netflix.com/watch/{item.content_id}"

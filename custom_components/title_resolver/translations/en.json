@@ -1,4 +1,18 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure playback reference",
+        "description": "Choose a media player that reports the local Netflix playback state. Current titles are withheld without a reference.",
+        "data": {
+          "reference_entity": "Media player reference"
+        }
+      }
+    },
+    "error": {
+      "self_reference": "Choose a media player from another integration."
+    }
+  },
   "config": {
     "step": {
       "user": {

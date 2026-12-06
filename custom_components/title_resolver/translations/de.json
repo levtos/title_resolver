@@ -1,4 +1,18 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "title": "Wiedergabe-Referenz auswählen",
+        "description": "Wähle die Media-Player-Entität, die den lokalen Netflix-Wiedergabestatus liefert. Ohne Referenz werden keine aktuellen Titel angezeigt.",
+        "data": {
+          "reference_entity": "Media-Player-Referenz"
+        }
+      }
+    },
+    "error": {
+      "self_reference": "Wähle eine andere Integration als Title Resolver."
+    }
+  },
   "config": {
     "step": {
       "user": {

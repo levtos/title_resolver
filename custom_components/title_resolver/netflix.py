@@ -13,6 +13,7 @@ from yarl import URL
 ORIGIN = URL("https://www.netflix.com")
 SETTINGS = ORIGIN.with_path("/settings/viewed/")
 HISTORY = ORIGIN.with_path("/api/aui/pathEvaluator/web/^2.0.0")
+METADATA = ORIGIN.with_path("/nq/website/memberapi/release/metadata")
 TIMEOUT = ClientTimeout(total=15)
 COOKIE_NAMES = ("NetflixId", "SecureNetflixId", "nfvdid")
 SAFE_COOKIE_VALUE = re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+")
@@ -75,6 +76,7 @@ class Viewing:
     episode: int | None
     row_count: int
     bookmark: int | float | None
+    series_id: str | None = None
 
 
 def normalize_cookie(header: str) -> str:
@@ -173,6 +175,7 @@ def parse_history(payload: Any) -> Viewing | None:
         )
         season = int(label[1]) if label else None
     bookmark = row.get("bookmark")
+    series_id = _positive_number(row.get("series"))
     return Viewing(
         str(identifier),
         title,
@@ -188,7 +191,27 @@ def parse_history(payload: Any) -> Viewing | None:
             for item in rows
         ),
         bookmark if type(bookmark) in (int, float) else None,
+        str(series_id) if series_id else None,
     )
+
+
+def exact_episode(
+    payload: Any, series_id: str, content_id: str
+) -> tuple[int | None, int | None]:
+    """Use only the unique catalog episode whose exact video ID matches."""
+    try:
+        video = payload["video"]
+        if video["type"] != "show" or str(_positive_number(video["id"])) != series_id:
+            return None, None
+        matches = [
+            (_positive_number(season.get("seq")), _positive_number(episode.get("seq")))
+            for season in video["seasons"]
+            for episode in season["episodes"]
+            if str(_positive_number(episode.get("id"))) == content_id
+        ]
+    except AttributeError, KeyError, TypeError:
+        return None, None
+    return matches[0] if len(matches) == 1 else (None, None)
 
 
 class NetflixClient:
@@ -269,6 +292,25 @@ class NetflixClient:
         raise NetflixResponseError(
             "Unexpected navigation from the Netflix history page"
         )
+
+    async def episode_numbers(
+        self, series_id: str, content_id: str
+    ) -> tuple[int | None, int | None]:
+        """Resolve the referenced episode via the authenticated Netflix catalog."""
+        page, redirect = await self._request(
+            "GET",
+            METADATA,
+            limit=8 * 1024 * 1024,
+            params={"movieid": series_id, "languages": "en-US"},
+        )
+        if redirect is not None:
+            raise NetflixResponseError("Unexpected redirect from Netflix catalog")
+        try:
+            return exact_episode(json.loads(page), series_id, content_id)
+        except ValueError, RecursionError:
+            raise NetflixResponseError(
+                "Netflix returned an unreadable catalog response"
+            ) from None
 
     async def history(self, profile_id: str) -> Viewing | None:
         """Fetch the first page of the regular web viewing history."""

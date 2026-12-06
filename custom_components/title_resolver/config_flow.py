@@ -4,15 +4,32 @@ from typing import Any
 
 import voluptuous as vol
 from aiohttp import DummyCookieJar
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
-from .const import CONF_COOKIE, CONF_PROFILE, CONF_PROFILE_ID, DOMAIN, NETFLIX
+from .const import (
+    CONF_COOKIE,
+    CONF_PROFILE,
+    CONF_PROFILE_ID,
+    CONF_REFERENCE_ENTITY,
+    DOMAIN,
+    NETFLIX,
+)
 from .netflix import (
     NetflixAuthError,
     NetflixClient,
@@ -31,6 +48,11 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._pending: tuple[Profile, str] | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowWithReload:
+        return ReferenceOptions()
 
     async def async_step_user(
         self,
@@ -133,3 +155,34 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
             CONF_PROFILE: profile.name,
             CONF_PROFILE_ID: profile.guid,
         }
+
+
+class ReferenceOptions(OptionsFlowWithReload):
+    """Choose the optional local playback reference."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors = {}
+        registry = er.async_get(self.hass)
+        if user_input is not None:
+            reference = user_input.get(CONF_REFERENCE_ENTITY)
+            registered = registry.async_get(reference) if reference else None
+            if not registered or registered.platform != DOMAIN:
+                return self.async_create_entry(title="", data=user_input)
+            errors[CONF_REFERENCE_ENTITY] = "self_reference"
+        selector = EntitySelector(
+            EntitySelectorConfig(
+                domain="media_player",
+                exclude_entities=[
+                    entity.entity_id
+                    for entity in registry.entities.values()
+                    if entity.platform == DOMAIN
+                ],
+            )
+        )
+        schema = self.add_suggested_values_to_schema(
+            vol.Schema({vol.Optional(CONF_REFERENCE_ENTITY): selector}),
+            self.config_entry.options,
+        )
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

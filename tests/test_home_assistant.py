@@ -1,5 +1,6 @@
 """Exercise Home Assistant against synthetic Netflix HTTP responses."""
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 
@@ -8,13 +9,19 @@ import pytest
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
-from custom_components.title_resolver.const import CONF_COOKIE, DOMAIN
-from custom_components.title_resolver.netflix import HISTORY, SETTINGS
+from custom_components.title_resolver.const import (
+    CONF_COOKIE,
+    CONF_REFERENCE_ENTITY,
+    DOMAIN,
+)
+from custom_components.title_resolver.netflix import HISTORY, METADATA, SETTINGS
 
 from .test_netflix import history
 
 ENTITY = "media_player.title_resolver_netflix"
+REFERENCE = "media_player.test_appletv"
 TEST_SESSION = "NetflixId=fixture; SecureNetflixId=fixture"
 PAGE = '<script>{"userInfo":{"data":{"name":"Test","userGuid":"PROFILE123"}}}</script>'
 
@@ -42,7 +49,12 @@ def netflix_http(monkeypatch):
     async def request(self, method, url, **kwargs):
         calls.append((method, url, kwargs))
         assert not kwargs["allow_redirects"]
-        yield queue.pop(0)
+        response = queue.pop(0)
+        if isinstance(response, tuple):
+            started, pending = response
+            started.set()
+            response = await pending
+        yield response
 
     monkeypatch.setattr(aiohttp.ClientSession, "request", request)
     return queue, calls
@@ -60,19 +72,22 @@ async def _start(hass, value):
 def _row(number=81234567):
     return {
         "movieID": number,
-        "date": 1796500000000,
+        "date": int(dt_util.utcnow().timestamp() * 1000),
         "episodeTitle": "A new episode",
         "seriesTitle": "Example",
         "series": 81234560,
         "seasonNumber": 2,
+        "episodeNumber": 8,
     }
 
 
 async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert await async_setup_component(hass, "homeassistant", {})
     queue, calls = netflix_http
-    first = Response(json.dumps(history(_row())))
-    queue.extend([Response(PAGE), first, first])
+    baseline = _row()
+    baseline["date"] -= 86400000
+    first = Response(json.dumps(history(baseline)))
+    queue.extend([Response(PAGE), first])
     profile = await _start(hass, TEST_SESSION)
     assert profile["step_id"] == "profile"
     assert profile["description_placeholders"] == {"profile": "Test"}
@@ -89,13 +104,54 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     state = hass.states.get(ENTITY)
     assert state.state == "idle"
     assert state.attributes["observed_at"] is None
+    assert "media_title" not in state.attributes
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {CONF_REFERENCE_ENTITY: REFERENCE}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    queue.append(first)
+    hass.states.async_set(REFERENCE, "idle", {"app_id": "com.netflix.Netflix"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "media_title" not in hass.states.get(ENTITY).attributes
+    assert len(calls) == 3
+
+    row = _row()
+    row.pop("episodeNumber")
+    fresh = Response(json.dumps(history(row)))
+    catalog = {
+        "video": {
+            "type": "show",
+            "id": 81234560,
+            "currentEpisode": 81234568,
+            "seasons": [
+                {
+                    "seq": 2,
+                    "episodes": [
+                        {"id": 81234568, "seq": 9},
+                        {"id": 81234567, "seq": 8},
+                    ],
+                }
+            ],
+        }
+    }
+    queue.extend([fresh, Response(json.dumps(catalog))])
+    hass.states.async_set(REFERENCE, "playing", {"app_id": "com.netflix.Netflix"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(ENTITY)
     assert state.attributes["media_title"] == "A new episode"
     assert state.attributes["media_content_id"] == "81234567"
     assert state.attributes["media_season"] == 2
-    assert state.attributes.get("media_episode") is None
+    assert state.attributes["media_episode"] == 8
+    assert calls[-1][:2] == ("GET", METADATA)
+    assert calls[-1][2]["params"]["movieid"] == "81234560"
+    assert calls[-1][2]["headers"]["Cookie"] == TEST_SESSION
     assert state.attributes["netflix_url"] == "https://www.netflix.com/watch/81234567"
 
-    changed = Response(json.dumps(history(_row(81234568))))
+    changed = Response(json.dumps(history({**_row(81234568), "date": row["date"] + 1})))
     queue.append(changed)
     await hass.services.async_call(
         "homeassistant", "update_entity", {"entity_id": ENTITY}, blocking=True
@@ -106,9 +162,51 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
 
     queue.append(changed)
     await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(ENTITY).state == "idle"
     assert hass.states.get(ENTITY).attributes["observed_at"] is None
+    assert "media_title" not in hass.states.get(ENTITY).attributes
+
+    # A previous-session request can complete after leaving Netflix.
+    pending = hass.loop.create_future()
+    started = asyncio.Event()
+    queue.append((started, pending))
+    request = entry.async_create_background_task(
+        hass,
+        entry.runtime_data.async_request_refresh(),
+        "Manual refresh test",
+        eager_start=False,
+    )
+    await asyncio.wait_for(started.wait(), 2)
+    hass.states.async_set(REFERENCE, "playing", {"app_id": "other.app"})
+    hass.states.async_set(REFERENCE, "playing", {"app_id": "com.netflix.Netflix"})
+    queue.append(Response(json.dumps(history())))
+    pending.set_result(
+        Response(
+            json.dumps(
+                history(
+                    {
+                        **_row(81234569),
+                        "date": int(dt_util.utcnow().timestamp() * 1000) + 10,
+                    }
+                )
+            )
+        )
+    )
+    await request
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "media_title" not in hass.states.get(ENTITY).attributes
+
+    queue.append(Response(status=429, headers={"Retry-After": "240"}))
+    await entry.runtime_data.async_request_refresh()
+    deadline = entry.runtime_data._retry_at
+    assert deadline > hass.loop.time() + 230
+    request_count = len(calls)
+    await entry.runtime_data.async_request_refresh()
+    hass.states.async_set(REFERENCE, "off", {"app_id": "com.netflix.Netflix"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await entry.runtime_data.async_request_refresh()
+    assert len(calls) == request_count
 
 
 async def test_expired_cookie_and_no_cross_host_redirect(hass, netflix_http):
@@ -133,15 +231,20 @@ async def test_expired_cookie_and_no_cross_host_redirect(hass, netflix_http):
 async def test_expired_runtime_session_starts_ha_reauth(hass, netflix_http):
     queue, _ = netflix_http
     first = Response(json.dumps(history(_row())))
-    queue.extend([Response(PAGE), first, first])
+    queue.extend([Response(PAGE), first])
     profile = await _start(hass, TEST_SESSION)
     result = await hass.config_entries.flow.async_configure(profile["flow_id"], {})
     entry = result["result"]
     await hass.async_block_till_done()
 
-    queue.append(Response(status=401))
-    await entry.runtime_data.async_refresh()
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"], {CONF_REFERENCE_ENTITY: REFERENCE}
+    )
     await hass.async_block_till_done()
+    queue.append(Response(status=401))
+    hass.states.async_set(REFERENCE, "playing", {"app_id": "com.netflix.Netflix"})
+    await hass.async_block_till_done(wait_background_tasks=True)
     reauth = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert len(reauth) == 1
     assert reauth[0]["step_id"] == "reauth_confirm"
@@ -150,7 +253,7 @@ async def test_expired_runtime_session_starts_ha_reauth(hass, netflix_http):
     result = await hass.config_entries.flow.async_configure(
         reauth[0]["flow_id"], {CONF_COOKIE: replacement}
     )
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_COOKIE] == replacement
     assert hass.states.get(ENTITY).state == "idle"
