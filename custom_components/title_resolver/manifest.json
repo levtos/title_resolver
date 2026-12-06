@@ -1,0 +1,13 @@
+{
+  "domain": "title_resolver",
+  "name": "Title Resolver",
+  "codeowners": [
+    "@levtos"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/levtos/title_resolver",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/levtos/title_resolver/issues",
+  "version": "0.1.2"
+}

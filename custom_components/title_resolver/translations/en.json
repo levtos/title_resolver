@@ -1,0 +1,35 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your Netflix session",
+        "description": "Sign in on [Netflix](https://www.netflix.com/login), select your profile and open Viewing activity. Paste the Netflix request’s Cookie header here. Title Resolver verifies the session from Home Assistant before saving it.",
+        "data": {
+          "netflix_cookie": "Netflix Cookie header"
+        }
+      },
+      "profile": {
+        "title": "Confirm the Netflix profile",
+        "description": "Netflix authenticated the profile **{profile}**. Confirm that this is the viewing history you want to use."
+      },
+      "reauth_confirm": {
+        "title": "Renew your Netflix session",
+        "description": "Sign in again on [Netflix](https://www.netflix.com/login) and select the same profile. Paste the updated Cookie header.",
+        "data": {
+          "netflix_cookie": "New Netflix Cookie header"
+        }
+      }
+    },
+    "error": {
+      "invalid_cookie": "Paste a Cookie header containing NetflixId and SecureNetflixId.",
+      "invalid_auth": "Netflix rejected the session. Sign in again and copy the updated Cookie header.",
+      "unsupported_response": "Home Assistant reached Netflix, but Netflix returned an unsupported profile or viewing history response.",
+      "cannot_connect": "Home Assistant could not load Netflix. Check the connection and try again.",
+      "rate_limited": "Netflix is temporarily limiting requests. Wait a few minutes before trying again."
+    },
+    "abort": {
+      "already_configured": "A Netflix profile is already configured.",
+      "wrong_profile": "The session belongs to a different Netflix profile. Select the previously configured profile and start reauthentication again."
+    }
+  }
+}

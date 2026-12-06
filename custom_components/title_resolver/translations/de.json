@@ -1,0 +1,35 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Netflix-Sitzung verbinden",
+        "description": "Melde dich bei [Netflix](https://www.netflix.com/login) an, wähle dein Profil und öffne den Titelverlauf. Füge hier den Cookie-Header der Netflix-Anfrage ein. Home Assistant prüft die Sitzung vor dem Speichern.",
+        "data": {
+          "netflix_cookie": "Netflix-Cookie-Header"
+        }
+      },
+      "profile": {
+        "title": "Netflix-Profil bestätigen",
+        "description": "Netflix hat das Profil **{profile}** bestätigt. Prüfe, ob du den Titelverlauf dieses Profils verwenden möchtest."
+      },
+      "reauth_confirm": {
+        "title": "Netflix-Sitzung erneuern",
+        "description": "Melde dich erneut bei [Netflix](https://www.netflix.com/login) an und wähle dasselbe Profil. Füge hier den aktualisierten Cookie-Header ein.",
+        "data": {
+          "netflix_cookie": "Neuer Netflix-Cookie-Header"
+        }
+      }
+    },
+    "error": {
+      "invalid_cookie": "Füge einen Cookie-Header mit NetflixId und SecureNetflixId ein.",
+      "invalid_auth": "Netflix hat die Sitzung abgelehnt. Melde dich erneut an und kopiere den neuen Cookie-Header.",
+      "unsupported_response": "Home Assistant hat Netflix erreicht, aber Netflix hat das Profil oder den Titelverlauf in einem unbekannten Format geliefert.",
+      "cannot_connect": "Home Assistant konnte Netflix nicht laden. Prüfe die Verbindung und versuche es erneut.",
+      "rate_limited": "Netflix begrenzt die Anfragen vorübergehend. Warte einige Minuten, bevor du es erneut versuchst."
+    },
+    "abort": {
+      "already_configured": "Es ist bereits ein Netflix-Profil eingerichtet.",
+      "wrong_profile": "Die Sitzung gehört zu einem anderen Netflix-Profil. Wähle das bisherige Profil und starte die erneute Anmeldung noch einmal."
+    }
+  }
+}

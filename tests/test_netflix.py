@@ -1,0 +1,82 @@
+"""Tests for cookie isolation, profile bootstrap and history parsing."""
+
+import pytest
+
+from custom_components.title_resolver.netflix import (
+    NetflixAuthError,
+    NetflixResponseError,
+    normalize_cookie,
+    parse_history,
+    parse_profile,
+)
+
+
+def history(*rows):
+    """Build the web history envelope."""
+    return {
+        "jsonGraph": {
+            "aui": {"viewingActivity": {"value": {"viewedItems": list(rows)}}}
+        }
+    }
+
+
+def test_cookie_filters_unrelated_values():
+    assert normalize_cookie(
+        "Cookie: other=no; SecureNetflixId=fixture%3D; NetflixId=fixture"
+    ) == ("NetflixId=fixture; SecureNetflixId=fixture%3D")
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "NetflixId=fixture",
+        "NetflixId=one; NetflixId=two; SecureNetflixId=fixture",
+        "NetflixId=fixture; SecureNetflixId=fixture\r\nX-Header: injected",
+    ],
+)
+def test_invalid_cookie(header):
+    with pytest.raises(ValueError):
+        normalize_cookie(header)
+
+
+def test_profile_uses_selected_model():
+    profile = parse_profile(
+        r'<script>{"userGuid":"unrelated","userInfo":{"data":{"name":"M\xFCller","userGuid":"PROFILE123"}}}</script>'
+    )
+    assert profile.name == "Müller"
+    assert profile.guid == "PROFILE123"
+
+
+def test_title_type_and_same_timestamp_repeat():
+    row = {"movieID": 81234567, "date": 1796500000000, "title": "A title"}
+    assert parse_history(history(row)).content_type is None
+    episode = {
+        **row,
+        "episodeTitle": "A new episode",
+        "series": 81234560,
+        "seriesTitle": "Test series",
+        "seasonDescriptor": "Staffel 2",
+    }
+    parsed = parse_history(history(episode, episode, row))
+    assert parsed.title == "A new episode"
+    assert parsed.content_type == "tvshow"
+    assert parsed.season == 2
+    assert parsed.episode is None
+    assert parsed.row_count == 3
+    assert parse_history(history({**row, "type": "movie"})).content_type == "movie"
+
+
+def test_distinguishes_invalid_and_empty_history():
+    assert parse_history(history()) is None
+    with pytest.raises(NetflixResponseError):
+        parse_history({"unexpected": "shape"})
+    with pytest.raises(NetflixAuthError):
+        parse_history(
+            {
+                "jsonGraph": {
+                    "aui": {
+                        "viewingActivity": {"$type": "error", "value": {"status": 401}}
+                    }
+                }
+            }
+        )
