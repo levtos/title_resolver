@@ -36,6 +36,7 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
     _attr_icon = "mdi:text-search"
     _attr_state = MediaPlayerState.IDLE
     _attr_supported_features = MediaPlayerEntityFeature(0)
+    _unrecorded_attributes = frozenset({"last_successful_poll", "retry_in_seconds"})
 
     def __init__(self, entry: TitleResolverEntry) -> None:
         super().__init__(entry.runtime_data)
@@ -76,12 +77,30 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         item = self._item
-        observed = self.coordinator.data.observed_at
+        coordinator = self.coordinator
+        playback = coordinator.playback
+        observed = coordinator.data.observed_at
+        last_success = coordinator.data.last_success
         return {
             "provider": NETFLIX,
             "profile": self._profile,
             "reference_entity": self.coordinator.reference,
             "attribution": "correlated" if item else None,
+            "metadata_quality": (
+                "stale" if coordinator.poll_error else playback.quality
+            )
+            if item
+            else None,
+            "reference_state": coordinator.reference_state,
+            "reference_app": coordinator.reference_app,
+            "session_phase": playback.phase,
+            "last_successful_poll": last_success.isoformat() if last_success else None,
+            "poll_interval_seconds": coordinator.poll_interval,
+            "retry_in_seconds": coordinator.retry_in_seconds,
+            "baseline_available": playback.baseline is not None,
+            "candidate_decision": playback.decision,
+            "poll_error": coordinator.poll_error,
+            "discarded_responses": coordinator.discarded_responses,
             "history_date": item.history_time.isoformat() if item else None,
             "observed_at": observed.isoformat() if observed else None,
             "netflix_url": f"https://www.netflix.com/watch/{item.content_id}"

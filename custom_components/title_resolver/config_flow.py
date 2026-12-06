@@ -17,6 +17,9 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -24,9 +27,13 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_COOKIE,
+    CONF_MENU_POLL,
+    CONF_PLAYING_POLL,
     CONF_PROFILE,
     CONF_PROFILE_ID,
     CONF_REFERENCE_ENTITY,
+    DEFAULT_MENU_POLL,
+    DEFAULT_PLAYING_POLL,
     DOMAIN,
     NETFLIX,
 )
@@ -182,7 +189,25 @@ class ReferenceOptions(OptionsFlowWithReload):
             )
         )
         schema = self.add_suggested_values_to_schema(
-            vol.Schema({vol.Optional(CONF_REFERENCE_ENTITY): selector}),
-            self.config_entry.options,
+            vol.Schema(
+                {
+                    vol.Optional(CONF_REFERENCE_ENTITY): selector,
+                    vol.Optional(CONF_MENU_POLL): NumberSelector(
+                        NumberSelectorConfig(
+                            min=10, max=300, step=1, mode=NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Optional(CONF_PLAYING_POLL): NumberSelector(
+                        NumberSelectorConfig(
+                            min=5, max=300, step=1, mode=NumberSelectorMode.BOX
+                        )
+                    ),
+                }
+            ),
+            {
+                CONF_MENU_POLL: DEFAULT_MENU_POLL,
+                CONF_PLAYING_POLL: DEFAULT_PLAYING_POLL,
+                **self.config_entry.options,
+            },
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

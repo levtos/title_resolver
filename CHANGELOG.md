@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## 0.3.0
+
+- Netflix-App-Sitzung, Wiedergabestatus, gespeicherter Titel und sichtbare Metadaten separat behandelt.
+- Spät eintreffende erste Titel, Film- und Serienwechsel sowie Fortsetzen desselben Titels unterstützt.
+- Menü- und Wiedergabeintervalle konfigurierbar. Backoff, Rate-Limits und Reauth bleiben erhalten.
+- Diagnoseattribute für Kontext, Abfragen, Kandidatenentscheidung und Qualität ergänzt.
+- Regressionstests für Baseline-Rennen, lange Pause, Wiederholung, App-Wechsel, verspätete Antworten und Referenzverlust erweitert.
+
 ## 0.2.0
 
 - Optionale Media-Player-Referenz über die Integrationsoptionen.

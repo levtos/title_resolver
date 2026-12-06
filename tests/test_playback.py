@@ -34,7 +34,6 @@ def test_same_content_replay_and_automatic_episode_change():
     assert player.observe(SERIES, NOW)
     later = NOW + timedelta(seconds=3)
     assert not player.observe(replace(SERIES, bookmark=200), later)
-    assert not player.observe(replace(FILM, history_time=later), later)
     assert player.observe(replace(SERIES, history_time=later), later)
     later += timedelta(seconds=15)
     assert player.observe(replace(SERIES, content_id="223", history_time=later), later)
@@ -49,19 +48,83 @@ def test_pause_resume_and_menu():
     assert player.item == FILM
     assert player.generation != token
     assert not player.observe(SERIES, NOW)
-    player.change("playing", None, NOW)
+    resumed = NOW + timedelta(hours=2)
+    player.change("playing", None, resumed)
     assert player.item == FILM
-    player.change("menu", None, NOW)
+    assert not player.observe(FILM, resumed)
+    assert not player.observe(
+        replace(SERIES, history_time=resumed - timedelta(minutes=10)), resumed
+    )
+    player.change("menu", None, resumed)
     assert player.item is None
+    assert player.accepted == FILM
+    player.change("playing", None, resumed + timedelta(seconds=2))
+    assert player.item == FILM
+    assert player.quality == "provisional"
+    assert player.observe(
+        replace(FILM, history_time=resumed + timedelta(seconds=3)),
+        resumed + timedelta(seconds=4),
+    )
+    assert player.quality == "correlated"
 
 
-def test_restart_seeds_baseline_and_rejects_late_unmatched_start():
+def test_restart_rejects_old_content_and_accepts_a_late_result():
     player = Playback()
-    player.change("playing", None, NOW, startup=True)
-    assert not player.observe(FILM, NOW)
-    later = NOW + timedelta(minutes=1)
-    assert not player.observe(replace(FILM, history_time=later), later)
+    player.change("playing", None, NOW)
+    assert not player.observe(replace(FILM, history_time=NOW - timedelta(days=1)), NOW)
     assert player.item is None
+    assert player.observe(FILM, NOW + timedelta(minutes=2))
+
+
+def test_series_and_film_switch_in_one_app_session():
+    player = Playback()
+    player.change("playing", None, NOW)
+    assert player.observe(SERIES, NOW)
+    second = NOW + timedelta(seconds=3)
+    assert player.observe(
+        replace(SERIES, series_id="555", content_id="333", history_time=second), second
+    )
+    later = second + timedelta(seconds=3)
+    assert player.observe(replace(FILM, history_time=later), later)
+
+
+def test_observed_direct_start_allows_limited_timestamp_skew():
+    player = Playback()
+    player.change("outside", None, NOW, confirmed_outside=True)
+    local_start = NOW + timedelta(seconds=7)
+    player.change("playing", None, local_start)
+    assert not player.observe(
+        replace(FILM, history_time=NOW - timedelta(seconds=1)), local_start
+    )
+    assert player.observe(
+        replace(FILM, history_time=NOW + timedelta(seconds=4)), local_start
+    )
+
+
+def test_abort_browse_and_select_different_title():
+    player = Playback()
+    player.change("playing", None, NOW)
+    later = NOW + timedelta(seconds=3)
+    player.change("menu", None, later)
+    assert not player.observe(FILM, later)
+    next_start = later + timedelta(seconds=1)
+    player.change("playing", None, next_start)
+    assert not player.observe(FILM, next_start)
+    assert player.observe(replace(SERIES, history_time=next_start), next_start)
+    player.change("outside", None, next_start)
+    assert player.accepted is None
+    assert player.baseline is None
+
+
+def test_seek_without_new_event_and_ambiguous_time():
+    player = Playback()
+    player.change("playing", None, NOW)
+    assert player.observe(FILM, NOW)
+    assert not player.change("playing", None, NOW)
+    assert not player.observe(replace(FILM, bookmark=1), NOW)
+    assert player.item == FILM
+    assert not player.observe(SERIES, NOW)
+    assert player.quality == "ambiguous"
 
 
 @pytest.mark.parametrize(

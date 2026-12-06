@@ -5,7 +5,9 @@
         "title": "Configure playback reference",
         "description": "Choose a media player that reports the local Netflix playback state. Current titles are withheld without a reference.",
         "data": {
-          "reference_entity": "Media player reference"
+          "reference_entity": "Media player reference",
+          "menu_poll_seconds": "Netflix menu poll interval (seconds)",
+          "playing_poll_seconds": "Playback poll interval (seconds)"
         }
       }
     },

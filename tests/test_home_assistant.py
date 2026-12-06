@@ -160,7 +160,7 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert state.attributes["media_content_id"] == "81234568"
     assert state.attributes["observed_at"] is not None
 
-    queue.append(changed)
+    queue.append(first)
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(ENTITY).state == "idle"
@@ -207,6 +207,58 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     await hass.async_block_till_done(wait_background_tasks=True)
     await entry.runtime_data.async_request_refresh()
     assert len(calls) == request_count
+
+
+async def test_playing_during_menu_request_and_loss_of_reference(hass, netflix_http):
+    queue, calls = netflix_http
+    queue.extend([Response(PAGE), Response(json.dumps(history()))])
+    profile = await _start(hass, TEST_SESSION)
+    result = await hass.config_entries.flow.async_configure(profile["flow_id"], {})
+    entry = result["result"]
+    await hass.async_block_till_done()
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {
+            CONF_REFERENCE_ENTITY: REFERENCE,
+            "menu_poll_seconds": 18,
+            "playing_poll_seconds": 9,
+        },
+    )
+    await hass.async_block_till_done()
+
+    pending = hass.loop.create_future()
+    started = asyncio.Event()
+    queue.append((started, pending))
+    hass.states.async_set(REFERENCE, "idle", {"app_id": "com.netflix.Netflix"})
+    await asyncio.wait_for(started.wait(), 2)
+    assert hass.states.get(ENTITY).attributes["poll_interval_seconds"] == 18
+    hass.states.async_set(REFERENCE, "playing", {"app_id": "com.netflix.Netflix"})
+    current = Response(json.dumps(history(_row())))
+    queue.append(current)
+    pending.set_result(current)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(ENTITY)
+    assert state.attributes["media_title"] == "A new episode"
+    assert state.attributes["poll_interval_seconds"] == 9
+    assert state.attributes["reference_app"] == "netflix"
+    assert state.attributes["last_successful_poll"] is not None
+    assert state.attributes["baseline_available"] is False
+
+    queue.append(Response(status=503))
+    await entry.runtime_data.async_request_refresh()
+    assert hass.states.get(ENTITY).attributes["metadata_quality"] == "stale"
+    assert hass.states.get(ENTITY).attributes["poll_error"] == "request_failed"
+
+    hass.states.async_set(REFERENCE, "unavailable")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(ENTITY)
+    assert "media_title" not in state.attributes
+    assert state.attributes["reference_state"] == "unavailable"
+    assert state.attributes["poll_interval_seconds"] is None
+    count = len(calls)
+    await entry.runtime_data.async_request_refresh()
+    assert len(calls) == count
 
 
 async def test_expired_cookie_and_no_cross_host_redirect(hass, netflix_http):

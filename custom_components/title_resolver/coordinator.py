@@ -4,36 +4,50 @@ import asyncio
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime
+from math import ceil
 
 from aiohttp import DummyCookieJar
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_COOKIE, CONF_PROFILE_ID, CONF_REFERENCE_ENTITY
+from .const import (
+    CONF_COOKIE,
+    CONF_MENU_POLL,
+    CONF_PLAYING_POLL,
+    CONF_PROFILE_ID,
+    CONF_REFERENCE_ENTITY,
+    DEFAULT_MENU_POLL,
+    DEFAULT_PLAYING_POLL,
+)
 from .netflix import (
     NetflixAuthError,
     NetflixClient,
     NetflixError,
     NetflixRateLimit,
+    NetflixResponseError,
     Viewing,
 )
 from .playback import Playback, context
 
 _LOGGER = logging.getLogger(__name__)
-START_POLL = 5
-ACTIVE_POLL = 15
-START_BURST = 20
 
 
 @dataclass(frozen=True, slots=True)
 class Observation:
     item: Viewing | None
     observed_at: datetime | None = None
+    last_success: datetime | None = None
 
 
 class NetflixCoordinator(DataUpdateCoordinator[Observation]):
@@ -52,8 +66,16 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._client = NetflixClient(session, entry.data[CONF_COOKIE])
         self._profile_id = entry.data[CONF_PROFILE_ID]
         self.reference = entry.options.get(CONF_REFERENCE_ENTITY)
+        self.menu_interval = int(entry.options.get(CONF_MENU_POLL, DEFAULT_MENU_POLL))
+        self.playing_interval = int(
+            entry.options.get(CONF_PLAYING_POLL, DEFAULT_PLAYING_POLL)
+        )
         self.playback = Playback()
         self.data = Observation(None)
+        self.reference_state = "unknown"
+        self.reference_app = "unknown"
+        self.poll_error: str | None = None
+        self.discarded_responses = 0
         self._timer: asyncio.TimerHandle | None = None
         self._poll: asyncio.Task | None = None
         self._catalog: asyncio.Task | None = None
@@ -75,9 +97,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 self.hass, self.reference, self._reference_changed
             )
         )
-        self._update_context(
-            context(self.hass.states.get(self.reference)), startup=True
-        )
+        self._update_context(self.hass.states.get(self.reference))
 
     @callback
     def async_stop(self) -> None:
@@ -90,17 +110,60 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
 
     @callback
     def _reference_changed(self, event: Event[EventStateChangedData]) -> None:
-        self._update_context(context(event.data["new_state"]))
+        self._update_context(event.data["new_state"])
 
     @callback
-    def _update_context(
-        self, selected: tuple[str, str | None], *, startup: bool = False
-    ) -> None:
-        if not self.playback.change(*selected, dt_util.utcnow(), startup=startup):
-            return
-        if self.playback.item is None:
-            self.async_set_updated_data(Observation(None))
-        self._schedule(0)
+    def _update_context(self, state: State | None) -> None:
+        local_state = state.state if state else "unknown"
+        selected = context(state)
+        if selected[0] != "outside":
+            app = "netflix"
+        elif local_state in {"off", "standby"}:
+            app = "inactive"
+        elif local_state in {"unknown", "unavailable"} or not state:
+            app = "unknown"
+        else:
+            app = (
+                "other"
+                if state.attributes.get("app_id") or state.attributes.get("app_name")
+                else "unknown"
+            )
+        state_changed = (local_state, app) != (self.reference_state, self.reference_app)
+        self.reference_state = local_state
+        self.reference_app = app
+        changed = self.playback.change(
+            *selected, dt_util.utcnow(), confirmed_outside=app in {"inactive", "other"}
+        )
+        if changed or state_changed:
+            self.data = self._observation()
+            self.async_update_listeners()
+        if changed:
+            self._schedule(0)
+
+    def _observation(self, last_success: datetime | None = None) -> Observation:
+        item = self.playback.item if not self._auth_failed else None
+        return Observation(
+            item,
+            self.playback.accepted_at if item else None,
+            last_success or self.data.last_success,
+        )
+
+    @property
+    def poll_interval(self) -> int | None:
+        if not self._should_poll():
+            return None
+        return (
+            self.playing_interval
+            if self.playback.phase == "playing"
+            else self.menu_interval
+        )
+
+    @property
+    def retry_in_seconds(self) -> int | None:
+        """Report the current network backoff when a poll would be relevant."""
+        if self.poll_interval is None:
+            return None
+        return max(0, ceil(self._retry_at - self.hass.loop.time()))
 
     @callback
     def _cancel_timer(self) -> None:
@@ -109,11 +172,10 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._timer = None
 
     def _should_poll(self) -> bool:
-        return not (self._closed or self._auth_failed) and (
-            self.playback.phase == "playing"
-            or self.playback.phase == "menu"
-            and self.playback.needs_baseline
-        )
+        return not (self._closed or self._auth_failed) and self.playback.phase in {
+            "playing",
+            "menu",
+        }
 
     @callback
     def _schedule(self, delay: float) -> None:
@@ -155,17 +217,14 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._start_catalog()
         finally:
             self._poll = None
-            started = self.playback.started
-            recent = (
-                started and (dt_util.utcnow() - started).total_seconds() < START_BURST
-            )
-            delay = START_POLL if recent else ACTIVE_POLL
+            delay = self.poll_interval or 0
             self._schedule(delay if generation == self.playback.generation else 0)
 
     async def _async_update_data(self) -> Observation:
         if not self._should_poll():
             return self.data
         generation = self.playback.generation
+        phase = self.playback.phase
         try:
             item = await self._client.history(self._profile_id)
         except NetflixError as error:
@@ -173,13 +232,15 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 self._retry_at = max(
                     self._retry_at, self.hass.loop.time() + error.delay
                 )
-            self._update_context(context(self.hass.states.get(self.reference)))
+            self._update_context(self.hass.states.get(self.reference))
             if generation != self.playback.generation:
+                self.discarded_responses += 1
+                self.async_update_listeners()
                 return self.data
             if isinstance(error, NetflixAuthError):
                 self._auth_failed = True
-                self.playback.item = None
-                self.data = Observation(None)
+                self.poll_error = "authentication_required"
+                self.data = self._observation()
                 raise ConfigEntryAuthFailed("Renew the Netflix web session") from None
             self._failures += 1
             delay = (
@@ -188,17 +249,33 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 else min(300, 15 * 2 ** min(5, self._failures - 1))
             )
             self._retry_at = max(self._retry_at, self.hass.loop.time() + delay)
-            raise UpdateFailed(str(error), retry_after=delay) from None
+            if isinstance(error, NetflixRateLimit):
+                self.poll_error = "rate_limited"
+            elif isinstance(error, NetflixResponseError):
+                self.poll_error = "unsupported_response"
+            else:
+                self.poll_error = "request_failed"
+            self.async_update_listeners()
+            return self.data
 
         # HA may have written the new state before delivering the queued callback.
-        self._update_context(context(self.hass.states.get(self.reference)))
-        if generation != self.playback.generation:
-            return self.data
-        self._failures = 0
+        self._update_context(self.hass.states.get(self.reference))
         now = dt_util.utcnow()
-        if self.playback.observe(item, now):
-            return Observation(item, now)
-        return self.data
+        menu_to_play = (
+            phase == "menu"
+            and self.playback.phase == "playing"
+            and self.playback.generation == generation + 1
+        )
+        if generation != self.playback.generation and not menu_to_play:
+            self.discarded_responses += 1
+            return self._observation(now)
+        self._failures = 0
+        self.poll_error = None
+        self.playback.observe(item, now)
+        result = self._observation(now)
+        if result == self.data:
+            self.async_update_listeners()
+        return result
 
     @callback
     def _start_catalog(self) -> None:
@@ -208,6 +285,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             or not item.series_id
             or (item.season and item.episode)
             or self._closed
+            or self.poll_error
         ):
             return
         if item.content_id in self._metadata:
@@ -236,7 +314,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             if len(self._metadata) >= 128:
                 self._metadata.pop(next(iter(self._metadata)))
             self._metadata[item.content_id] = numbers
-            self._update_context(context(self.hass.states.get(self.reference)))
+            self._update_context(self.hass.states.get(self.reference))
             if generation == self.playback.generation:
                 self._apply_numbers(item, numbers)
         finally:
@@ -247,13 +325,10 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self, item: Viewing, numbers: tuple[int | None, int | None]
     ) -> None:
         if self.data.item == item and any(numbers):
-            self.async_set_updated_data(
-                replace(
-                    self.data,
-                    item=replace(
-                        item,
-                        season=numbers[0] or item.season,
-                        episode=item.episode or numbers[1],
-                    ),
-                )
+            enriched = replace(
+                item,
+                season=numbers[0] or item.season,
+                episode=item.episode or numbers[1],
             )
+            self.playback.accepted = self.playback.item = enriched
+            self.async_set_updated_data(self._observation())
