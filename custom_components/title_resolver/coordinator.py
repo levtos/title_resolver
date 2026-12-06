@@ -129,10 +129,14 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 else "unknown"
             )
         state_changed = (local_state, app) != (self.reference_state, self.reference_app)
+        observed_start = self.reference_state not in {"unknown", "unavailable"}
         self.reference_state = local_state
         self.reference_app = app
         changed = self.playback.change(
-            *selected, dt_util.utcnow(), confirmed_outside=app in {"inactive", "other"}
+            *selected,
+            dt_util.utcnow(),
+            confirmed_outside=app in {"inactive", "other"},
+            observed_start=observed_start,
         )
         if changed or state_changed:
             self.data = self._observation()

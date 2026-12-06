@@ -7,7 +7,7 @@ from homeassistant.core import State
 
 from .netflix import Viewing
 
-START_SKEW = timedelta(seconds=15)
+START_LOOKBACK = timedelta(seconds=60)
 FUTURE_SKEW = timedelta(seconds=15)
 NETFLIX_APP = "com.netflix.netflix"
 WATCH_ID = re.compile(r"https://(?:www\.)?netflix\.com/watch/([0-9]+)(?:[?#].*)?")
@@ -45,10 +45,12 @@ class Playback:
     def __init__(self) -> None:
         self.phase = "outside"
         self.generation = 0
-        self.opened: datetime | None = None
         self.started: datetime | None = None
         self.earliest: datetime | None = None
         self.outside_since: datetime | None = None
+        self.last_confirmed_exit: datetime | None = None
+        self.previous_session_history_time: datetime | None = None
+        self.candidate_history_time: datetime | None = None
         self.local_id: str | None = None
         self.baseline: Viewing | None = None
         self.accepted: Viewing | None = None
@@ -64,6 +66,7 @@ class Playback:
         now: datetime,
         *,
         confirmed_outside: bool = False,
+        observed_start: bool = False,
     ) -> bool:
         """Invalidate requests across local transport or app boundaries."""
         previous = self.phase
@@ -72,6 +75,8 @@ class Playback:
                 self.outside_since = None
             elif previous != "outside" or self.outside_since is None:
                 self.outside_since = now
+            if confirmed_outside and previous != "outside":
+                self.last_confirmed_exit = now
         explicit_change = local_id is not None and (
             self.local_id not in (None, local_id)
             or (self.item is not None and self.item.content_id != local_id)
@@ -82,8 +87,12 @@ class Playback:
 
         self.phase = phase
         self.generation += 1
+        self.candidate_history_time = None
         if phase == "outside":
-            self.opened = self.started = self.accepted_at = None
+            if self.accepted:
+                # Keep only a watermark when an app change resets the title.
+                self.previous_session_history_time = self.accepted.history_time
+            self.started = self.accepted_at = None
             self.local_id = None
             self.baseline = self.accepted = self.item = None
             self.quality = None
@@ -91,10 +100,9 @@ class Playback:
             self.decision = "outside_netflix"
             return True
 
-        if previous == "outside":
-            self.opened = now
         if phase == "menu":
             self.started = None
+            self.earliest = None
             self.local_id = None
             self.item = None
             self.quality = None
@@ -104,14 +112,17 @@ class Playback:
         self.local_id = local_id
         if phase == "playing" and (self.started is None or explicit_change):
             self.started = now
-            boundary = (
-                self.opened
-                if previous == "menu"
-                else self.outside_since
-                if previous == "outside"
-                else None
-            )
-            self.earliest = max(boundary, now - START_SKEW) if boundary else now
+            self.earliest = now
+            if previous == "menu" or (
+                previous == "outside" and (observed_start or self.outside_since)
+            ):
+                # App identification and the playing state can both arrive late.
+                lookback = now - START_LOOKBACK
+                self.earliest = max(
+                    lookback,
+                    self.last_confirmed_exit or lookback,
+                    self.outside_since or lookback,
+                )
             self.item = (
                 self.accepted
                 if self.accepted and self.local_id in (None, self.accepted.content_id)
@@ -133,6 +144,7 @@ class Playback:
 
     def observe(self, candidate: Viewing | None, now: datetime) -> bool:
         """Accept only a new event compatible with local playback."""
+        self.candidate_history_time = candidate.history_time if candidate else None
         if candidate is None:
             self.decision = "empty_history"
             return False
@@ -164,6 +176,12 @@ class Playback:
         # at or after the observed start. Never turn it into a baseline.
         if candidate.history_time < self.earliest:
             self.decision = "before_local_start"
+            return False
+        if (
+            self.previous_session_history_time
+            and candidate.history_time <= self.previous_session_history_time
+        ):
+            self.decision = "previous_session_event"
             return False
         for previous in (self.baseline, self.accepted):
             if previous is None:

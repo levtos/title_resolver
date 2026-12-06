@@ -76,6 +76,62 @@ def test_restart_rejects_old_content_and_accepts_a_late_result():
     assert player.observe(FILM, NOW + timedelta(minutes=2))
 
 
+@pytest.mark.parametrize("initial", ["menu", "outside"])
+def test_delayed_apple_tv_signal_without_baseline(initial):
+    player = Playback()
+    player.change(initial, None, NOW - timedelta(seconds=2))
+    player.change("playing", None, NOW, observed_start=True)
+    old = NOW - timedelta(seconds=61)
+    assert not player.observe(replace(FILM, history_time=old), NOW)
+    assert player.decision == "before_local_start"
+    assert player.candidate_history_time == old
+    assert player.earliest == NOW - timedelta(seconds=60)
+    assert player.observe(replace(FILM, history_time=NOW - timedelta(seconds=38)), NOW)
+
+
+def test_grace_does_not_cross_confirmed_previous_exit():
+    player = Playback()
+    player.change("playing", None, NOW)
+    assert player.observe(FILM, NOW)
+    exit_time = NOW + timedelta(seconds=5)
+    player.change("outside", None, exit_time, confirmed_outside=True)
+    player.change("menu", None, exit_time + timedelta(seconds=2))
+    local_start = exit_time + timedelta(seconds=15)
+    player.change("playing", None, local_start, observed_start=True)
+    assert not player.observe(FILM, local_start)
+    assert player.earliest == exit_time
+    assert player.observe(
+        replace(FILM, history_time=exit_time + timedelta(seconds=1)), local_start
+    )
+
+
+def test_grace_does_not_promote_menu_baseline_or_cold_start():
+    recent = replace(FILM, history_time=NOW - timedelta(seconds=10))
+    cold = Playback()
+    cold.change("playing", None, NOW)
+    assert not cold.observe(recent, NOW)
+    assert cold.earliest == NOW
+
+    player = Playback()
+    player.change("menu", None, NOW - timedelta(seconds=2))
+    assert not player.observe(recent, NOW)
+    player.change("playing", None, NOW, observed_start=True)
+    assert not player.observe(recent, NOW)
+    assert player.decision == "baseline_event"
+
+
+def test_grace_does_not_restore_last_title_after_app_signal_dropout():
+    player = Playback()
+    player.change("playing", None, NOW)
+    assert player.observe(FILM, NOW)
+    later = NOW + timedelta(seconds=5)
+    player.change("outside", None, later)
+    player.change("playing", None, later, observed_start=True)
+    assert not player.observe(FILM, later)
+    assert player.decision == "previous_session_event"
+    assert player.item is None
+
+
 def test_series_and_film_switch_in_one_app_session():
     player = Playback()
     player.change("playing", None, NOW)

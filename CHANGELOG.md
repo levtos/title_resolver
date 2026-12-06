@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.3.1
+
+- Verspätete Apple-TV-Signale können beim beobachteten Start bis zu 60 Sekunden früher datierte Netflix-Ereignisse zuordnen. Baseline, bestätigte Sitzungsgrenzen und Neustart-Schutz bleiben wirksam.
+- Die Entität zeigt den Netflix-Zeitstempel des geprüften Kandidaten, den lokalen Wiedergabestart und die angewendete Startgrenze.
+- Regressionstests decken verspätete Signale mit und ohne Menü-Baseline sowie die Ablehnung alter Einträge ab.
+
 ## 0.3.0
 
 - Netflix-App-Sitzung, Wiedergabestatus, gespeicherter Titel und sichtbare Metadaten separat behandelt.

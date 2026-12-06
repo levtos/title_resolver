@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 import aiohttp
 import pytest
@@ -234,7 +235,9 @@ async def test_playing_during_menu_request_and_loss_of_reference(hass, netflix_h
     await asyncio.wait_for(started.wait(), 2)
     assert hass.states.get(ENTITY).attributes["poll_interval_seconds"] == 18
     hass.states.async_set(REFERENCE, "playing", {"app_id": "com.netflix.Netflix"})
-    current = Response(json.dumps(history(_row())))
+    row = _row()
+    row["date"] -= 38000
+    current = Response(json.dumps(history(row)))
     queue.append(current)
     pending.set_result(current)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -244,6 +247,19 @@ async def test_playing_during_menu_request_and_loss_of_reference(hass, netflix_h
     assert state.attributes["reference_app"] == "netflix"
     assert state.attributes["last_successful_poll"] is not None
     assert state.attributes["baseline_available"] is False
+    candidate_time = datetime.fromisoformat(state.attributes["candidate_history_time"])
+    boundary = datetime.fromisoformat(state.attributes["local_start_boundary"])
+    local_start = datetime.fromisoformat(state.attributes["local_playback_started_at"])
+    assert boundary < candidate_time < local_start
+
+    older = _row(number=81234569)
+    older["date"] -= 120000
+    queue.append(Response(json.dumps(history(older))))
+    await entry.runtime_data.async_request_refresh()
+    rejected = hass.states.get(ENTITY).attributes
+    assert rejected["candidate_decision"] == "before_local_start"
+    assert datetime.fromisoformat(rejected["candidate_history_time"]) < boundary
+    assert rejected["media_content_id"] == str(row["movieID"])
 
     queue.append(Response(status=503))
     await entry.runtime_data.async_request_refresh()
