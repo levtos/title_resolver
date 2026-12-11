@@ -1,5 +1,10 @@
 # Änderungsverlauf
 
+## 0.4.2
+
+- Vergleicht beim Wiedereintritt in Netflix den ersten Abruf mit der letzten bekannten Verlaufsseite. Bei exklusiver Profilnutzung und lokalem `playing` kann ein eindeutiger neuer Eintrag nach dem bestätigten App-Austritt als `accepted_on_entry` angezeigt werden.
+- Der Live-Test am Apple TV steht aus.
+
 ## 0.4.1
 
 - Erkennt eine fortgesetzte Folge vorläufig anhand eines steigenden Bookmarks in einer vorhandenen Verlaufszeile, wenn Netflix auf der Referenz spielt und das Profil exklusiv genutzt wird.
