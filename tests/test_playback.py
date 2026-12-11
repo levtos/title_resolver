@@ -1,77 +1,155 @@
-"""Test Netflix app gating independently of the profile history clock."""
+"""Exercise source-independent playback and session evidence."""
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from homeassistant.core import State
 
-from custom_components.title_resolver.netflix import Viewing, exact_episode
+from custom_components.title_resolver.netflix import HistoryRow, Viewing, exact_metadata
 from custom_components.title_resolver.playback import (
     Playback,
     context,
     reference_playback_state,
 )
 
-NOW = datetime(2026, 12, 6, 18, tzinfo=UTC)
-APP = {"app_id": "com.netflix.Netflix"}
-FILM = Viewing(
-    "111", "A film", NOW - timedelta(minutes=8), None, "movie", None, None, 1, None
+NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
+OLD = Viewing(
+    "111", "Old", NOW - timedelta(minutes=8), None, "movie", None, None, 1, 10
 )
+FILM = replace(OLD, title="Film", history_time=NOW, bookmark=20)
 
 
-def test_profile_history_visible_when_netflix_opens_and_during_playback():
-    player = Playback()
-    player.change("menu")
-    generation = player.generation
-    player.observe(FILM, NOW)
-    assert player.item == FILM
-    for phase in ("playing", "paused", "menu", "playing"):
-        player.change(phase)
-        assert player.item == FILM
-        assert player.generation == generation
-    player.observe(FILM, NOW + timedelta(hours=2))
-    assert player.accepted_at == NOW
-    assert player.decision == "unchanged"
+def started() -> Playback:
+    playback = Playback(exclusive_profile=True)
+    playback.change("ambiguous")
+    playback.observe(OLD, NOW)
+    assert playback.visible is None
+    playback.change("playing")
+    playback.observe(FILM, NOW)
+    assert playback.visible == FILM
+    return playback
 
 
-def test_title_updates_when_latest_profile_entry_changes():
-    player = Playback()
-    player.change("playing")
-    player.observe(FILM, NOW)
-    episode = replace(FILM, content_id="222", title="An episode", history_time=NOW)
-    player.observe(episode, NOW)
-    assert player.item == episode
-    assert player.decision == "accepted"
-    player.observe(None, NOW)
-    assert player.item is None
-    assert player.decision == "empty_history"
+def test_activation_without_netflix_and_first_poll_after_restart():
+    playback = Playback(exclusive_profile=True)
+    playback.observe(OLD, NOW)
+    assert playback.visible is None
+    assert playback.generation == 0
+    playback.change("playing")
+    playback.observe(FILM, NOW)
+    assert playback.visible is None
+    assert playback.decision == "baseline"
 
 
-def test_bookmark_changes_are_diagnostic_only_and_reset_with_the_row():
-    player = Playback()
-    player.change("playing")
-    first = replace(FILM, bookmark=120)
-    player.observe(first, NOW)
-    assert player.bookmark_changed_at is None
+def test_hold_through_ad_pause_and_ambiguous_browsing_without_refresh():
+    playback = started()
+    later = NOW + timedelta(minutes=2)
+    for phase in ("ambiguous", "playing", "paused", "playing", "ambiguous"):
+        playback.change(phase)
+        playback.observe(FILM, later)
+        assert playback.visible == FILM
+        assert playback.identity == "held"
+        assert playback.accepted_at == NOW
+    playback.observe(None, later)
+    assert playback.visible == FILM
 
-    changed_at = NOW + timedelta(seconds=30)
-    player.observe(replace(first, bookmark=0), changed_at)
-    assert player.bookmark_changed_at == changed_at
-    assert player.phase == "playing"
-    assert player.accepted_at == NOW
-    assert player.decision == "unchanged"
-    player.observe(replace(first, bookmark=0), changed_at + timedelta(seconds=30))
-    assert player.bookmark_changed_at == changed_at
 
-    player.observe(replace(first, history_time=changed_at), changed_at)
-    assert player.bookmark_changed_at is None
-    player.observe(replace(first, history_time=changed_at, bookmark=121), changed_at)
-    assert player.bookmark_changed_at == changed_at
-    player.observe(replace(first, history_time=changed_at, bookmark=None), changed_at)
-    assert player.bookmark_changed_at is None
-    player.change("outside")
-    assert player.item is None
+def test_stopped_hides_title_until_new_evidence_and_exit_clears_session():
+    playback = started()
+    playback.change("stopped")
+    assert playback.visible is None
+    assert playback.item == FILM
+    playback.change("playing")
+    playback.observe(FILM, NOW)
+    assert playback.visible is None
+    next_time = NOW + timedelta(minutes=1)
+    playback.observe(replace(FILM, history_time=next_time), next_time)
+    assert playback.visible.content_id == FILM.content_id
+    assert playback.accepted_at == next_time
+    generation = playback.generation
+    playback.change("outside")
+    assert playback.visible is None
+    assert playback.generation != generation
+    playback.change("playing")
+    playback.observe(FILM, NOW)
+    assert playback.visible is None
+
+
+def test_shared_profile_never_promotes_history():
+    playback = Playback()
+    playback.change("playing")
+    playback.observe(OLD, NOW)
+    playback.observe(FILM, NOW)
+    assert playback.visible is None
+    assert playback.reason == "attribution_pending"
+
+
+def test_page_deltas_include_older_bookmarks_and_reordering():
+    playback = started()
+    older = HistoryRow("222", OLD.history_time, 20)
+    current = HistoryRow(FILM.content_id, NOW, FILM.bookmark)
+    playback.observe(replace(FILM, page=(current, older)), NOW)
+    later = NOW + timedelta(seconds=30)
+    changed = replace(FILM, page=(replace(older, bookmark=0), current))
+    playback.observe(changed, later)
+    assert playback.reordered
+    assert playback.changes == (
+        (older.content_id, older.time.isoformat(), "bookmark_changed"),
+    )
+    assert playback.accepted_at == NOW
+    assert playback.bookmark_changed_at is None
+
+
+def test_same_row_bookmark_and_distinct_title_changes():
+    playback = started()
+    later = NOW + timedelta(seconds=30)
+    playback.observe(replace(FILM, bookmark=0), later)
+    assert playback.bookmark_changed_at == later
+    assert playback.visible.content_id == FILM.content_id
+    series = replace(
+        FILM, content_id="222", history_time=later, content_type="tvshow", episode=2
+    )
+    playback.observe(series, later)
+    assert playback.visible == series
+    assert playback.bookmark_changed_at is None
+    film = replace(FILM, content_id="333", history_time=later + timedelta(seconds=1))
+    playback.observe(film, later)
+    assert playback.visible == film
+    assert playback.visible.episode is None
+
+
+def test_conflicting_new_titles_keep_previously_observed_identity():
+    playback = started()
+    later = NOW + timedelta(minutes=1)
+    changed = replace(
+        FILM,
+        content_id="222",
+        history_time=later,
+        page=(
+            HistoryRow("222", later, None),
+            HistoryRow("333", later, None),
+        ),
+    )
+    playback.observe(changed, later)
+    assert playback.reason == "conflict"
+    assert playback.visible == FILM
+    assert playback.accepted_at == NOW
+
+
+@pytest.mark.parametrize(
+    "state, app, phase",
+    [
+        ("off", True, "outside"),
+        ("unavailable", True, "outside"),
+        ("idle", True, "ambiguous"),
+        ("buffering", True, "ambiguous"),
+        ("playing", False, "outside"),
+        ("paused", True, "paused"),
+        ("stopped", True, "stopped"),
+    ],
+)
+def test_local_context(state, app, phase):
+    assert context(state, "com.netflix.Netflix" if app else "other", None) == phase
 
 
 @pytest.mark.parametrize(
@@ -79,8 +157,6 @@ def test_bookmark_changes_are_diagnostic_only_and_reset_with_the_row():
     [
         ("netflix", "playing", "playing"),
         ("netflix", "paused", "paused"),
-        ("netflix", "buffering", "unknown"),
-        ("netflix", "seeking", "unknown"),
         ("netflix", "idle", "unknown"),
         ("netflix", "stopped", "stopped"),
         ("other", "playing", "stopped"),
@@ -88,60 +164,28 @@ def test_bookmark_changes_are_diagnostic_only_and_reset_with_the_row():
         ("unknown", "unavailable", "unknown"),
     ],
 )
-def test_reference_playback_state_uses_only_the_local_signal(app, state, reported):
+def test_reference_playback_state(app, state, reported):
     assert reference_playback_state(app, state) == reported
 
 
-def test_foreign_app_hides_history_and_invalidates_requests():
-    player = Playback()
-    player.change("playing")
-    player.observe(FILM, NOW)
-    generation = player.generation
-    player.change("outside")
-    player.observe(FILM, NOW)
-    assert player.item is None
-    assert player.generation != generation
-    player.change("paused")
-    assert not player.has_history_response
-    player.observe(None, NOW)
-    assert player.has_history_response
-
-
-@pytest.mark.parametrize(
-    "state, attributes, phase",
-    [
-        ("off", APP, "outside"),
-        ("unknown", APP, "outside"),
-        ("unavailable", APP, "outside"),
-        ("idle", APP, "menu"),
-        ("playing", {"app_name": "Netflix"}, "playing"),
-        ("playing", {"app_id": "com.other.app"}, "outside"),
-        ("paused", APP, "paused"),
-    ],
-)
-def test_native_apple_tv_signals(state, attributes, phase):
-    assert context(State("media_player.fixture", state, attributes)) == phase
-
-
-def test_catalog_matches_exact_content_even_with_other_current_episode():
-    payload = {
+def test_catalog_repairs_truncated_film_title_and_requires_exact_episode():
+    movie = {
+        "video": {"id": 111, "type": "movie", "title": "The Lost City – Das Geheimnis"}
+    }
+    assert exact_metadata(movie, FILM).title == "The Lost City – Das Geheimnis"
+    assert exact_metadata(movie, replace(FILM, content_id="222")).title is None
+    episode = replace(FILM, series_id="444")
+    matching = {"id": 111, "seq": 8, "title": "Episode eight"}
+    episodes = [{"id": 112, "seq": 9}, matching]
+    show = {
         "video": {
-            "type": "show",
             "id": 444,
-            "currentEpisode": 70143138,
-            "seasons": [
-                {
-                    "seq": 9,
-                    "episodes": [
-                        {"id": 70143138, "seq": 9},
-                        {"id": 70143137, "seq": 8},
-                    ],
-                },
-            ],
+            "type": "show",
+            "currentEpisode": 112,
+            "seasons": [{"seq": 9, "episodes": episodes}],
         }
     }
-    assert exact_episode(payload, "444", "70143137") == (9, 8)
-    assert exact_episode(payload, "444", "11111111") == (None, None)
-    assert exact_episode(payload, "555", "70143137") == (None, None)
-    payload["video"]["seasons"][0]["episodes"].append({"id": 70143137, "seq": 91})
-    assert exact_episode(payload, "444", "70143137") == (None, None)
+    result = exact_metadata(show, episode)
+    assert (result.title, result.season, result.episode) == ("Episode eight", 9, 8)
+    episodes.append(matching)
+    assert exact_metadata(show, episode).title is None

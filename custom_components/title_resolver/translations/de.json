@@ -6,6 +6,7 @@
         "description": "Wähle die Media-Player-Entität, die den lokalen Netflix-Wiedergabestatus liefert. Ohne Referenz werden keine aktuellen Titel angezeigt.",
         "data": {
           "reference_entity": "Media-Player-Referenz",
+          "exclusive_profile": "Profil wird nur auf der gewählten Referenz genutzt (erlaubt vorläufige Titelzuordnung)",
           "menu_poll_seconds": "Abrufintervall im Netflix-Menü (Sekunden)",
           "playing_poll_seconds": "Abrufintervall bei Wiedergabe (Sekunden)"
         }

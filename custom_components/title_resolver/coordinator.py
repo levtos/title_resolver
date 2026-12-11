@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_COOKIE,
+    CONF_EXCLUSIVE_PROFILE,
     CONF_MENU_POLL,
     CONF_PLAYING_POLL,
     CONF_PROFILE_ID,
@@ -31,6 +32,7 @@ from .const import (
     DEFAULT_PLAYING_POLL,
 )
 from .netflix import (
+    CatalogMetadata,
     NetflixAuthError,
     NetflixClient,
     NetflixError,
@@ -70,7 +72,9 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self.playing_interval = int(
             entry.options.get(CONF_PLAYING_POLL, DEFAULT_PLAYING_POLL)
         )
-        self.playback = Playback()
+        self.playback = Playback(
+            exclusive_profile=entry.options.get(CONF_EXCLUSIVE_PROFILE, False)
+        )
         self.data = Observation(None)
         self.reference_state = "unknown"
         self.reference_app = "unknown"
@@ -79,7 +83,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._timer: asyncio.TimerHandle | None = None
         self._poll: asyncio.Task | None = None
         self._catalog: asyncio.Task | None = None
-        self._metadata: dict[str, tuple[int | None, int | None]] = {}
+        self._metadata: dict[str, CatalogMetadata] = {}
         self._catalog_retry = 0.0
         self._retry_at = 0.0
         self._failures = 0
@@ -115,7 +119,10 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     @callback
     def _update_context(self, state: State | None) -> None:
         local_state = state.state if state else "unknown"
-        selected = context(state)
+        attributes = state.attributes if state else {}
+        selected = context(
+            local_state, attributes.get("app_id"), attributes.get("app_name")
+        )
         if selected != "outside":
             app = "netflix"
         elif local_state in {"off", "standby"}:
@@ -132,6 +139,12 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self.reference_state = local_state
         self.reference_app = app
         changed = self.playback.change(selected)
+        if (
+            changed
+            and selected != "outside"
+            and self.playback.session_started_at is None
+        ):
+            self.playback.session_started_at = dt_util.utcnow()
         if changed or state_changed:
             self.data = self._observation()
             self.async_update_listeners()
@@ -139,7 +152,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._schedule(0)
 
     def _observation(self, last_success: datetime | None = None) -> Observation:
-        item = self.playback.item if not self._auth_failed else None
+        item = self.playback.visible if not self._auth_failed else None
         return Observation(
             item,
             self.playback.accepted_at if item else None,
@@ -171,7 +184,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
 
     def _should_poll(self) -> bool:
         return not (self._closed or self._auth_failed) and (
-            self.playback.phase in {"playing", "menu"}
+            self.playback.phase in {"playing", "ambiguous", "stopped"}
             or self.playback.phase == "paused"
             and not self.playback.has_history_response
         )
@@ -241,6 +254,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 self.data = self._observation()
                 raise ConfigEntryAuthFailed("Renew the Netflix web session") from None
             self._failures += 1
+            if self.playback.item:
+                self.playback.identity = "held"
             delay = (
                 error.delay
                 if isinstance(error, NetflixRateLimit)
@@ -265,6 +280,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             return self.data
         self._failures = 0
         self.poll_error = None
+        if item and (metadata := self._metadata.get(item.content_id)) is not None:
+            item = self._with_metadata(item, metadata)
         self.playback.observe(item, now)
         result = self._observation(now)
         if result == self.data:
@@ -274,16 +291,10 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     @callback
     def _start_catalog(self) -> None:
         item = self.data.item
-        if (
-            not item
-            or not item.series_id
-            or (item.season and item.episode)
-            or self._closed
-            or self.poll_error
-        ):
+        if not item or self._closed or self.poll_error:
             return
         if item.content_id in self._metadata:
-            self._apply_numbers(item, self._metadata[item.content_id])
+            self._apply_metadata(item, self._metadata[item.content_id])
         elif self._catalog is None and self.hass.loop.time() >= self._catalog_retry:
             self._catalog = self._entry.async_create_background_task(
                 self.hass,
@@ -294,8 +305,9 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
 
     async def _enrich(self, item: Viewing, generation: int) -> None:
         try:
-            numbers = await self._client.episode_numbers(
-                item.series_id, item.content_id
+            language = self.hass.config.language
+            metadata = await self._client.metadata(
+                item, {"de": "de-DE", "en": "en-US"}.get(language, language)
             )
         except NetflixError as error:
             delay = error.delay if isinstance(error, NetflixRateLimit) else 300
@@ -307,22 +319,27 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         else:
             if len(self._metadata) >= 128:
                 self._metadata.pop(next(iter(self._metadata)))
-            self._metadata[item.content_id] = numbers
+            self._metadata[item.content_id] = metadata
             self._update_context(self.hass.states.get(self.reference))
             if generation == self.playback.generation:
-                self._apply_numbers(item, numbers)
+                self._apply_metadata(item, metadata)
         finally:
             self._catalog = None
 
     @callback
-    def _apply_numbers(
-        self, item: Viewing, numbers: tuple[int | None, int | None]
-    ) -> None:
-        if self.data.item == item and any(numbers):
-            enriched = replace(
-                item,
-                season=numbers[0] or item.season,
-                episode=item.episode or numbers[1],
-            )
-            self.playback.item = enriched
-            self.async_set_updated_data(self._observation())
+    def _apply_metadata(self, item: Viewing, metadata: CatalogMetadata) -> None:
+        if self.data.item == item:
+            enriched = self._with_metadata(item, metadata)
+            if enriched != item:
+                self.playback.item = enriched
+                self.async_set_updated_data(self._observation())
+
+    @staticmethod
+    def _with_metadata(item: Viewing, metadata: CatalogMetadata) -> Viewing:
+        return replace(
+            item,
+            title=metadata.title or item.title,
+            content_type=metadata.content_type or item.content_type,
+            season=metadata.season or item.season,
+            episode=metadata.episode or item.episode,
+        )

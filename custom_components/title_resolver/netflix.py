@@ -65,6 +65,13 @@ class Profile:
 
 
 @dataclass(frozen=True, slots=True)
+class HistoryRow:
+    content_id: str
+    time: datetime
+    bookmark: int | float | None
+
+
+@dataclass(frozen=True, slots=True)
 class Viewing:
     """Latest row, with only metadata explicitly present in Netflix's response."""
 
@@ -80,6 +87,22 @@ class Viewing:
     series_id: str | None = None
     history_row_index: int = 0
     history_first_time: datetime | None = None
+    page: tuple[HistoryRow, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogMetadata:
+    title: str | None = None
+    content_type: str | None = None
+    season: int | None = None
+    episode: int | None = None
+
+
+def _bookmark(row: dict) -> int | float | None:
+    value = row.get("bookmark")
+    if type(value) is int or (type(value) is float and isfinite(value)):
+        return value
+    return None
 
 
 def normalize_cookie(header: str) -> str:
@@ -177,7 +200,6 @@ def parse_history(payload: Any) -> Viewing | None:
             _text(row.get("seasonDescriptor") or row.get("seasonTitle"))
         )
         season = int(label[1]) if label else None
-    bookmark = row.get("bookmark")
     series_id = _positive_number(row.get("series"))
     return Viewing(
         str(identifier),
@@ -193,12 +215,14 @@ def parse_history(payload: Any) -> Viewing | None:
             and item.get("date") == row["date"]
             for item in rows
         ),
-        bookmark
-        if type(bookmark) is int or (type(bookmark) is float and isfinite(bookmark))
-        else None,
+        _bookmark(row),
         str(series_id) if series_id else None,
         index,
         _history_time(rows[0]),
+        tuple(
+            HistoryRow(str(fields[1]), fields[0], _bookmark(raw))
+            for _, raw, fields in valid
+        ),
     )
 
 
@@ -223,23 +247,38 @@ def _history_row(row: Any) -> tuple[datetime, int, str, str] | None:
     return (timestamp, identifier, title, series) if title else None
 
 
-def exact_episode(
-    payload: Any, series_id: str, content_id: str
-) -> tuple[int | None, int | None]:
-    """Use only the unique catalog episode whose exact video ID matches."""
+def exact_metadata(payload: Any, item: Viewing) -> CatalogMetadata:
+    if not isinstance(payload, dict) or not isinstance(
+        video := payload.get("video"), dict
+    ):
+        return CatalogMetadata()
+    expected_id = item.series_id or item.content_id
+    if str(_positive_number(video.get("id"))) != expected_id:
+        return CatalogMetadata()
+    if not item.series_id:
+        if video.get("type") == "movie":
+            return CatalogMetadata(_text(video.get("title")) or None, "movie")
+        return CatalogMetadata()
+    if video.get("type") != "show":
+        return CatalogMetadata()
     try:
-        video = payload["video"]
-        if video["type"] != "show" or str(_positive_number(video["id"])) != series_id:
-            return None, None
         matches = [
-            (_positive_number(season.get("seq")), _positive_number(episode.get("seq")))
+            (season, episode)
             for season in video["seasons"]
             for episode in season["episodes"]
-            if str(_positive_number(episode.get("id"))) == content_id
+            if str(_positive_number(episode.get("id"))) == item.content_id
         ]
     except AttributeError, KeyError, TypeError:
-        return None, None
-    return matches[0] if len(matches) == 1 else (None, None)
+        return CatalogMetadata()
+    if len(matches) != 1:
+        return CatalogMetadata()
+    season, episode = matches[0]
+    return CatalogMetadata(
+        _text(episode.get("title")) or None,
+        "tvshow",
+        _positive_number(season.get("seq")),
+        _positive_number(episode.get("seq")),
+    )
 
 
 class NetflixClient:
@@ -321,20 +360,21 @@ class NetflixClient:
             "Unexpected navigation from the Netflix history page"
         )
 
-    async def episode_numbers(
-        self, series_id: str, content_id: str
-    ) -> tuple[int | None, int | None]:
-        """Resolve the referenced episode via the authenticated Netflix catalog."""
+    async def metadata(self, item: Viewing, language: str) -> CatalogMetadata:
+        """Resolve the exact item through the authenticated Netflix catalog."""
         page, redirect = await self._request(
             "GET",
             METADATA,
             limit=8 * 1024 * 1024,
-            params={"movieid": series_id, "languages": "en-US"},
+            params={
+                "movieid": item.series_id or item.content_id,
+                "languages": language,
+            },
         )
         if redirect is not None:
             raise NetflixResponseError("Unexpected redirect from Netflix catalog")
         try:
-            return exact_episode(json.loads(page), series_id, content_id)
+            return exact_metadata(json.loads(page), item)
         except ValueError, RecursionError:
             raise NetflixResponseError(
                 "Netflix returned an unreadable catalog response"
