@@ -138,7 +138,9 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         state_changed = (local_state, app) != (self.reference_state, self.reference_app)
         self.reference_state = local_state
         self.reference_app = app
-        changed = self.playback.change(selected)
+        changed = self.playback.change(
+            selected, app_exit_at=dt_util.utcnow() if app == "other" else None
+        )
         if (
             changed
             and selected != "outside"

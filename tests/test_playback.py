@@ -61,6 +61,63 @@ def test_hold_through_ad_pause_and_ambiguous_browsing_without_refresh():
     assert playback.visible == FILM
 
 
+@pytest.mark.parametrize("first_phase", ["playing", "ambiguous"])
+def test_new_entry_during_app_gap_is_accepted_when_playing(first_phase):
+    playback = started()
+    exit_at = NOW + timedelta(seconds=10)
+    history_at = exit_at + timedelta(seconds=27)
+    playing_at = history_at + timedelta(seconds=33)
+    new = replace(FILM, content_id="222", history_time=history_at, bookmark=None)
+
+    playback.change("outside", app_exit_at=exit_at)
+    assert playback.visible is None
+    playback.change(first_phase)
+    playback.observe(new, playing_at)
+    assert playback.revision == 1
+    if first_phase == "ambiguous":
+        assert playback.visible is None
+        playback.observe(new, playing_at)
+        assert playback.visible is None
+        playback.change("playing")
+        playback.observe(new, playing_at)
+    assert playback.visible == new
+    assert playback.decision == "accepted_on_entry"
+
+
+@pytest.mark.parametrize(
+    "scenario", ["unchanged", "old", "lost_reference", "ambiguous_rows", "shared"]
+)
+def test_entry_comparison_does_not_promote_ambiguous_or_old_history(scenario):
+    playback = started()
+    exit_at = NOW + timedelta(seconds=10)
+    new_at = exit_at + timedelta(seconds=20)
+    current = replace(FILM, content_id="222", history_time=new_at)
+    if scenario == "old":
+        current = replace(current, history_time=NOW + timedelta(seconds=5))
+    elif scenario == "unchanged":
+        current = FILM
+    elif scenario == "ambiguous_rows":
+        current = replace(
+            current,
+            page=(
+                HistoryRow("222", new_at, None),
+                HistoryRow("333", new_at - timedelta(seconds=1), None),
+            ),
+        )
+    elif scenario == "shared":
+        playback.exclusive_profile = False
+
+    playback.change("outside", app_exit_at=exit_at)
+    if scenario == "lost_reference":
+        playback.change("outside")
+    playback.change("playing")
+    playback.observe(current, new_at)
+    assert playback.visible is None
+    assert playback.decision == (
+        "conflict" if scenario == "ambiguous_rows" else "baseline"
+    )
+
+
 def test_stopped_hides_title_until_new_evidence_and_exit_clears_session():
     playback = started()
     playback.change("stopped")
