@@ -16,6 +16,7 @@ from . import TitleResolverEntry
 from .const import CONF_PROFILE, NETFLIX
 from .coordinator import NetflixCoordinator
 from .netflix import Viewing
+from .playback import reference_playback_state
 
 
 async def async_setup_entry(
@@ -36,7 +37,14 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
     _attr_icon = "mdi:text-search"
     _attr_state = MediaPlayerState.IDLE
     _attr_supported_features = MediaPlayerEntityFeature(0)
-    _unrecorded_attributes = frozenset({"last_successful_poll", "retry_in_seconds"})
+    _unrecorded_attributes = frozenset(
+        {
+            "history_bookmark",
+            "history_bookmark_changed_at",
+            "last_successful_poll",
+            "retry_in_seconds",
+        }
+    )
 
     def __init__(self, entry: TitleResolverEntry) -> None:
         super().__init__(entry.runtime_data)
@@ -81,6 +89,10 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         playback = coordinator.playback
         observed = coordinator.data.observed_at
         last_success = coordinator.data.last_success
+        bookmark_changed = playback.bookmark_changed_at if item else None
+        playback_state = reference_playback_state(
+            coordinator.reference_app, coordinator.reference_state
+        )
         return {
             "provider": NETFLIX,
             "profile": self._profile,
@@ -93,6 +105,11 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             else None,
             "reference_state": coordinator.reference_state,
             "reference_app": coordinator.reference_app,
+            "playback_state": playback_state,
+            "playback_state_source": "reference_entity"
+            if playback_state != "unknown"
+            else None,
+            "current_title_quality": "unknown",
             "session_phase": playback.phase,
             "last_successful_poll": last_success.isoformat() if last_success else None,
             "poll_interval_seconds": coordinator.poll_interval,
@@ -106,6 +123,10 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             "poll_error": coordinator.poll_error,
             "discarded_responses": coordinator.discarded_responses,
             "history_date": item.history_time.isoformat() if item else None,
+            "history_bookmark": item.bookmark if item else None,
+            "history_bookmark_changed_at": bookmark_changed.isoformat()
+            if bookmark_changed
+            else None,
             "observed_at": observed.isoformat() if observed else None,
             "netflix_url": f"https://www.netflix.com/watch/{item.content_id}"
             if item

@@ -29,6 +29,15 @@ def context(state: State | None) -> str:
     return "menu"
 
 
+def reference_playback_state(app: str, state: str) -> str:
+    """Report the local playback signal separately from polling and history."""
+    if app in {"inactive", "other"}:
+        return "stopped"
+    if app == "netflix" and state in {"playing", "paused", "stopped"}:
+        return state
+    return "unknown"
+
+
 class Playback:
     """Hold only the last received history snapshot for the active app."""
 
@@ -37,6 +46,7 @@ class Playback:
         self.generation = 0
         self.item: Viewing | None = None
         self.accepted_at: datetime | None = None
+        self.bookmark_changed_at: datetime | None = None
         self.has_history_response = False
         self.decision = "outside_netflix"
 
@@ -50,6 +60,7 @@ class Playback:
             self.generation += 1
             self.item = None
             self.accepted_at = None
+            self.bookmark_changed_at = None
             self.has_history_response = False
             self.decision = (
                 "outside_netflix" if phase == "outside" else "waiting_for_history"
@@ -64,6 +75,7 @@ class Playback:
         if candidate is None:
             self.item = None
             self.accepted_at = None
+            self.bookmark_changed_at = None
             self.decision = "empty_history"
             return
         if self.item and (candidate.content_id, candidate.history_time) == (
@@ -71,6 +83,13 @@ class Playback:
             self.item.history_time,
         ):
             self.decision = "unchanged"
+            if candidate.bookmark is None:
+                self.bookmark_changed_at = None
+            elif (
+                self.item.bookmark is not None
+                and candidate.bookmark != self.item.bookmark
+            ):
+                self.bookmark_changed_at = now
             # Retain exact catalog enrichment while updating row diagnostics.
             self.item = replace(
                 candidate,
@@ -80,4 +99,5 @@ class Playback:
             return
         self.item = candidate
         self.accepted_at = now
+        self.bookmark_changed_at = None
         self.decision = "accepted"

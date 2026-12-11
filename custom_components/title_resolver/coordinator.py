@@ -261,7 +261,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         now = dt_util.utcnow()
         if generation != self.playback.generation:
             self.discarded_responses += 1
-            return self._observation(now)
+            self.async_update_listeners()
+            return self.data
         self._failures = 0
         self.poll_error = None
         self.playback.observe(item, now)

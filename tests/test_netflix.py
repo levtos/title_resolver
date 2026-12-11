@@ -77,6 +77,15 @@ def test_selects_latest_timestamp_from_unsorted_rows_and_keeps_api_order_on_ties
     assert result.history_first_time < result.history_time
 
 
+@pytest.mark.parametrize(
+    "value, expected",
+    [(0, 0), (12.5, 12.5), (True, None), ("120", None), (float("nan"), None)],
+)
+def test_bookmark_diagnostic_accepts_only_finite_numbers(value, expected):
+    row = {"movieID": 1, "date": 1796500000000, "title": "Title", "bookmark": value}
+    assert parse_history(history(row)).bookmark == expected
+
+
 def test_distinguishes_invalid_and_empty_history():
     assert parse_history(history()) is None
     with pytest.raises(NetflixResponseError):
