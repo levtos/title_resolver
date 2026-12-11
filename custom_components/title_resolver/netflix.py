@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
 from math import isfinite
@@ -69,6 +69,7 @@ class HistoryRow:
     content_id: str
     time: datetime
     bookmark: int | float | None
+    viewing: Viewing | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +187,24 @@ def parse_history(payload: Any) -> Viewing | None:
             "Netflix changed the viewing-history response"
         ) from None
 
+    latest = _viewing(rows, index, row, (timestamp, identifier, title, series))
+    page = []
+    for row_index, raw, fields in valid:
+        viewing = (
+            latest if row_index == index else _viewing(rows, row_index, raw, fields)
+        )
+        page.append(
+            HistoryRow(
+                viewing.content_id, viewing.history_time, viewing.bookmark, viewing
+            )
+        )
+    return replace(latest, page=tuple(page))
+
+
+def _viewing(
+    rows: list, index: int, row: dict, fields: tuple[datetime, int, str, str]
+) -> Viewing:
+    timestamp, identifier, title, series = fields
     kind = _text(row.get("type")).lower()
     is_episode = bool(
         series
@@ -219,10 +238,6 @@ def parse_history(payload: Any) -> Viewing | None:
         str(series_id) if series_id else None,
         index,
         _history_time(rows[0]),
-        tuple(
-            HistoryRow(str(fields[1]), fields[0], _bookmark(raw))
-            for _, raw, fields in valid
-        ),
     )
 
 

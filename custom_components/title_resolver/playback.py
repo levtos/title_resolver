@@ -144,15 +144,21 @@ class Playback:
             return
 
         self.empty_baseline_at = None
-        signals = {
+        new_entries = {
             entry for entry in added if latest is not None and entry[1] > latest
-        } | {
-            entry
-            for entry in updated
-            if entry[1] == latest
-            and self.visible
-            and entry[0] == self.visible.content_id
         }
+        progress = {entry for entry in updated if 0 <= previous[entry] < current[entry]}
+        signals = (
+            new_entries
+            | progress
+            | {
+                entry
+                for entry in updated
+                if entry[1] == latest
+                and self.visible
+                and entry[0] == self.visible.content_id
+            }
+        )
         if not signals:
             self.decision = (
                 "historical_change" if self.changes or self.reordered else "unchanged"
@@ -162,13 +168,27 @@ class Playback:
             self.decision = "conflict"
             self.reason = "conflict"
             return
-        if self.phase != "playing" or key not in signals or not self.exclusive_profile:
+        if self.phase != "playing" or not self.exclusive_profile:
             self.decision = "attribution_pending"
             self.reason = "attribution_pending"
             return
-        self.item = candidate
+        if key in signals:
+            matched = candidate
+        elif not new_entries and len(progress) == 1:
+            matched = next(
+                row.viewing for row in page if (row.content_id, row.time) in progress
+            )
+        else:
+            matched = None
+        if matched is None:
+            self.decision = "attribution_pending"
+            self.reason = "attribution_pending"
+            return
+        self.item = matched
         self.suppressed = False
         self.accepted_at = now
         self.identity = "observed"
         self.reason = "partial_evidence"
-        self.decision = "accepted"
+        self.decision = (
+            "accepted" if new_entries or not progress else "bookmark_progress"
+        )
