@@ -32,6 +32,9 @@ class Playback:
         self.exclusive_profile = exclusive_profile
         self.generation = 0
         self.phase = "outside"
+        self._entry_baseline: (
+            tuple[frozenset[tuple[str, datetime]], datetime] | None
+        ) = None
         self._reset()
 
     def _reset(self) -> None:
@@ -49,17 +52,32 @@ class Playback:
         self.bookmark_revision = 0
         self.session_started_at: datetime | None = None
         self.has_history_response = False
+        self._entry_pending: tuple[str, datetime] | None = None
         self.identity = "unknown"
         self.reason = "input_unknown"
         self.decision = (
             "waiting_for_history" if self.phase != "outside" else "outside_netflix"
         )
 
-    def change(self, phase: str) -> bool:
+    def change(self, phase: str, *, app_exit_at: datetime | None = None) -> bool:
         previous = self.phase
+        if phase == "outside":
+            if app_exit_at is None:
+                self._entry_baseline = None
+            elif previous != "outside":
+                self._entry_baseline = (
+                    (
+                        frozenset((row.content_id, row.time) for row in self.snapshot),
+                        max(app_exit_at, self.latest or app_exit_at),
+                    )
+                    if self.snapshot
+                    else None
+                )
         if previous == phase:
             return False
         self.phase = phase
+        if phase == "stopped":
+            self._entry_pending = None
         if "outside" in (previous, phase):
             self.generation += 1
             self._reset()
@@ -79,6 +97,8 @@ class Playback:
         if self.item:
             self.identity = "held"
         if candidate is None:
+            self._entry_baseline = None
+            self._entry_pending = None
             if not self.has_history_response:
                 self.empty_baseline_at = now
             self.has_history_response = True
@@ -140,10 +160,14 @@ class Playback:
         latest = self.latest or self.empty_baseline_at
         self.latest = max(candidate.history_time, self.latest or candidate.history_time)
         if not previous and self.empty_baseline_at is None:
-            self.decision = "baseline"
-            return
+            self._compare_entry(current, key, len(page))
+            if self._entry_pending is None or self.phase != "playing":
+                return
 
         self.empty_baseline_at = None
+        entry_match = self._entry_pending == key
+        if not entry_match or self.phase == "playing":
+            self._entry_pending = None
         new_entries = {
             entry for entry in added if latest is not None and entry[1] > latest
         }
@@ -159,6 +183,8 @@ class Playback:
                 and entry[0] == self.visible.content_id
             }
         )
+        if entry_match:
+            signals.add(key)
         if not signals:
             self.decision = (
                 "historical_change" if self.changes or self.reordered else "unchanged"
@@ -190,5 +216,37 @@ class Playback:
         self.identity = "observed"
         self.reason = "partial_evidence"
         self.decision = (
-            "accepted" if new_entries or not progress else "bookmark_progress"
+            "accepted_on_entry"
+            if entry_match
+            else "accepted"
+            if new_entries or not progress
+            else "bookmark_progress"
         )
+
+    def _compare_entry(
+        self,
+        current: dict[tuple[str, datetime], int | float | None],
+        key: tuple[str, datetime],
+        row_count: int,
+    ) -> None:
+        baseline = self._entry_baseline
+        self._entry_baseline = None
+        self.decision = "baseline"
+        if not baseline or not self.exclusive_profile or self.phase == "stopped":
+            return
+        previous, cutoff = baseline
+        new = {entry for entry in current.keys() - previous if entry[1] > cutoff}
+        if not new:
+            return
+        self.changes = tuple(
+            (identifier, stamp.isoformat(), "new_row")
+            for identifier, stamp in sorted(new)
+        )
+        self.revision += 1
+        if new != {key} or len(current) != row_count:
+            self.decision = "conflict"
+            self.reason = "conflict"
+            return
+        self._entry_pending = key
+        self.decision = "attribution_pending"
+        self.reason = "attribution_pending"
