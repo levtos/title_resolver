@@ -15,6 +15,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -27,6 +28,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_COOKIE,
+    CONF_EXCLUSIVE_PROFILE,
     CONF_MENU_POLL,
     CONF_PLAYING_POLL,
     CONF_PROFILE,
@@ -192,6 +194,9 @@ class ReferenceOptions(OptionsFlowWithReload):
             vol.Schema(
                 {
                     vol.Optional(CONF_REFERENCE_ENTITY): selector,
+                    vol.Optional(
+                        CONF_EXCLUSIVE_PROFILE, default=False
+                    ): BooleanSelector(),
                     vol.Optional(CONF_MENU_POLL): NumberSelector(
                         NumberSelectorConfig(
                             min=10, max=300, step=1, mode=NumberSelectorMode.BOX

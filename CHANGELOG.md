@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## 0.4.0
+
+- Geladene Manifest-Version und nativen Wiedergabestatus sichtbar machen.
+- Netflix-Sitzung ohne Titel beginnen. Profilkorrelation zur Anzeige nur bei ausdrücklich exklusiver Profilnutzung und neuer Evidenz.
+- Beobachtete Titel bei Werbung, Pufferung und Pause halten. History-Änderungen der gesamten ersten Seite diagnostizieren.
+- Film- und Episodentitel über den exakten Netflix-Katalogtreffer anreichern.
+
 ## 0.3.2
 
 - Zeigt bei aktiver Netflix-App den jüngsten Eintrag des konfigurierten Profils, einschließlich Netflix-Menü und Pause.
