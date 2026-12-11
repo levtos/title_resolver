@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.4.1
+
+- Erkennt eine fortgesetzte Folge vorläufig anhand eines steigenden Bookmarks in einer vorhandenen Verlaufszeile, wenn Netflix auf der Referenz spielt und das Profil exklusiv genutzt wird.
+- Unveränderte Verlaufseinträge und widersprüchliche Änderungen lösen keine neue Titelzuordnung aus.
+- Der Live-Test am Apple TV steht aus.
+
 ## 0.4.0
 
 - Geladene Manifest-Version und nativen Wiedergabestatus sichtbar machen.
