@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
+from math import isfinite
 from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
@@ -192,7 +193,9 @@ def parse_history(payload: Any) -> Viewing | None:
             and item.get("date") == row["date"]
             for item in rows
         ),
-        bookmark if type(bookmark) in (int, float) else None,
+        bookmark
+        if type(bookmark) is int or (type(bookmark) is float and isfinite(bookmark))
+        else None,
         str(series_id) if series_id else None,
         index,
         _history_time(rows[0]),

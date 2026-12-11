@@ -105,6 +105,8 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     state = hass.states.get(ENTITY)
     assert state.state == "idle"
     assert state.attributes["observed_at"] is None
+    assert state.attributes["playback_state"] == "unknown"
+    assert state.attributes["current_title_quality"] == "unknown"
     assert "media_title" not in state.attributes
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
@@ -122,6 +124,7 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert len(calls) == 3
 
     row = _row()
+    row["bookmark"] = 100
     row.pop("episodeNumber")
     fresh = Response(json.dumps(history(baseline, row)))
     catalog = {
@@ -148,6 +151,11 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert state.attributes["media_content_id"] == "81234567"
     assert state.attributes["media_season"] == 2
     assert state.attributes["media_episode"] == 8
+    assert state.attributes["playback_state"] == "playing"
+    assert state.attributes["playback_state_source"] == "reference_entity"
+    assert state.attributes["current_title_quality"] == "unknown"
+    assert state.attributes["history_bookmark"] == 100
+    assert state.attributes["history_bookmark_changed_at"] is None
     assert state.attributes["history_selected_row"] == 2
     assert datetime.fromisoformat(
         state.attributes["history_first_row_time"]
@@ -156,6 +164,13 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert calls[-1][2]["params"]["movieid"] == "81234560"
     assert calls[-1][2]["headers"]["Cookie"] == TEST_SESSION
     assert state.attributes["netflix_url"] == "https://www.netflix.com/watch/81234567"
+
+    queue.append(Response(json.dumps(history({**row, "bookmark": 120}))))
+    await entry.runtime_data.async_request_refresh()
+    state = hass.states.get(ENTITY)
+    assert state.attributes["history_bookmark"] == 120
+    assert state.attributes["history_bookmark_changed_at"] is not None
+    assert state.attributes["current_title_quality"] == "unknown"
 
     changed = Response(json.dumps(history({**_row(81234568), "date": row["date"] + 1})))
     queue.append(changed)
@@ -172,6 +187,8 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert hass.states.get(ENTITY).state == "idle"
     assert hass.states.get(ENTITY).attributes["observed_at"] is not None
     assert hass.states.get(ENTITY).attributes["attribution"] == "profile_history"
+    assert hass.states.get(ENTITY).attributes["current_title_quality"] == "unknown"
+    assert hass.states.get(ENTITY).attributes["history_bookmark_changed_at"] is None
 
     # A previous-session request can complete after leaving Netflix.
     pending = hass.loop.create_future()
