@@ -5,12 +5,19 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.title_resolver.netflix import HistoryRow, Viewing, exact_metadata
+from custom_components.title_resolver.netflix import (
+    HistoryRow,
+    Viewing,
+    exact_metadata,
+    parse_history,
+)
 from custom_components.title_resolver.playback import (
     Playback,
     context,
     reference_playback_state,
 )
+
+from .test_netflix import history
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
 OLD = Viewing(
@@ -82,6 +89,59 @@ def test_shared_profile_never_promotes_history():
     playback.observe(FILM, NOW)
     assert playback.visible is None
     assert playback.reason == "attribution_pending"
+
+
+@pytest.mark.parametrize(
+    "exclusive, phase, after, conflicting, detected",
+    [
+        (True, "playing", 34, False, True),
+        (True, "playing", 30, False, False),
+        (True, "playing", 0, False, False),
+        (True, "paused", 34, False, False),
+        (False, "playing", 34, False, False),
+        (True, "playing", 34, True, False),
+    ],
+)
+def test_resume_identifies_the_changed_older_episode(
+    exclusive, phase, after, conflicting, detected
+):
+    playback = Playback(exclusive_profile=exclusive)
+    playback.change("ambiguous")
+    old_date = int(OLD.history_time.timestamp() * 1000)
+    resumed = {
+        "movieID": 222,
+        "date": old_date,
+        "episodeTitle": "Resumed episode",
+        "seriesTitle": "Series",
+        "seasonNumber": 8,
+        "episodeNumber": 9,
+        "bookmark": 30,
+    }
+    newest = {
+        "movieID": 333,
+        "date": int(NOW.timestamp() * 1000),
+        "title": "Unrelated newest title",
+        "bookmark": 10,
+    }
+    playback.observe(parse_history(history(newest, resumed)), NOW)
+    assert playback.visible is None
+    playback.change(phase)
+    changed = parse_history(
+        history(
+            {**newest, "bookmark": 20 if conflicting else 10},
+            {**resumed, "bookmark": after},
+        )
+    )
+    playback.observe(changed, NOW + timedelta(seconds=5))
+    if detected:
+        assert playback.visible.content_id == "222"
+        assert playback.visible.title == "Resumed episode"
+        assert playback.visible.episode == 9
+        assert playback.decision == "bookmark_progress"
+    else:
+        assert playback.visible is None
+        if conflicting:
+            assert playback.decision == "conflict"
 
 
 def test_page_deltas_include_older_bookmarks_and_reordering():
