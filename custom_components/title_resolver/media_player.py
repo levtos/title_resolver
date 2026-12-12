@@ -1,4 +1,4 @@
-"""Read-only entity exposing the Netflix profile's last history entry."""
+"""Read-only projection of local playback and correlated Netflix metadata."""
 
 from typing import Any
 
@@ -30,7 +30,7 @@ async def async_setup_entry(
 
 
 class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
-    """Publish profile history while keeping a non-playing state."""
+    """Keep local playback state independent of title attribution."""
 
     _attr_name = "Title Resolver Netflix"
     _attr_has_entity_name = True
@@ -133,6 +133,8 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             else None,
             "current_title_quality": quality,
             "title_identity": playback.identity if item else "unknown",
+            "title_evidence": playback.title_evidence if item else None,
+            "netflix_series_id": item.series_id if item else None,
             "title_reason": playback.reason,
             "session_phase": playback.phase,
             "last_successful_poll": last_success.isoformat() if last_success else None,

@@ -5,6 +5,27 @@ from datetime import datetime
 from .netflix import HistoryRow, Viewing
 
 NETFLIX_APP = "com.netflix.netflix"
+type RowKey = tuple[str, datetime]
+type Bookmarks = dict[RowKey, int | float | None]
+
+
+def _bookmarks(page: tuple[HistoryRow, ...]) -> Bookmarks:
+    """Keep ambiguous keys for membership only, never for comparing positions."""
+    values: Bookmarks = {}
+    for row in page:
+        key = (row.content_id, row.time)
+        values[key] = None if key in values else row.bookmark
+    return values
+
+
+def _progress(previous: Bookmarks, current: Bookmarks) -> set[RowKey]:
+    return {
+        key
+        for key, value in current.items()
+        if value is not None
+        and (old := previous.get(key)) is not None
+        and 0 <= old < value
+    }
 
 
 def context(state: str, app_id: object, app_name: object) -> str:
@@ -32,9 +53,7 @@ class Playback:
         self.exclusive_profile = exclusive_profile
         self.generation = 0
         self.phase = "outside"
-        self._entry_baseline: (
-            tuple[frozenset[tuple[str, datetime]], datetime] | None
-        ) = None
+        self._entry_baseline: tuple[Bookmarks, datetime] | None = None
         self._reset()
 
     def _reset(self) -> None:
@@ -52,7 +71,8 @@ class Playback:
         self.bookmark_revision = 0
         self.session_started_at: datetime | None = None
         self.has_history_response = False
-        self._entry_pending: tuple[str, datetime] | None = None
+        self._entry_pending: RowKey | None = None
+        self.title_evidence: str | None = None
         self.identity = "unknown"
         self.reason = "input_unknown"
         self.decision = (
@@ -67,10 +87,10 @@ class Playback:
             elif previous != "outside":
                 self._entry_baseline = (
                     (
-                        frozenset((row.content_id, row.time) for row in self.snapshot),
+                        _bookmarks(self.snapshot),
                         max(app_exit_at, self.latest or app_exit_at),
                     )
-                    if self.snapshot
+                    if self.history_item and self.snapshot
                     else None
                 )
         if previous == phase:
@@ -98,6 +118,7 @@ class Playback:
         self.identity = "held"
         self.reason = "input_restored"
         self.decision = "restored_after_restart"
+        self.title_evidence = self.decision
 
     def observe(self, candidate: Viewing | None, now: datetime) -> None:
         if self.phase == "outside":
@@ -122,12 +143,12 @@ class Playback:
                 candidate.content_id, candidate.history_time, candidate.bookmark
             ),
         )
-        previous = {(row.content_id, row.time): row.bookmark for row in self.snapshot}
-        current = {(row.content_id, row.time): row.bookmark for row in page}
+        previous = _bookmarks(self.snapshot)
+        current = _bookmarks(page)
         key = (candidate.content_id, candidate.history_time)
         if (
             key not in previous
-            or candidate.bookmark is None
+            or current.get(key) is None
             or (
                 self.history_item
                 and key
@@ -179,28 +200,19 @@ class Playback:
         new_entries = {
             entry for entry in added if latest is not None and entry[1] > latest
         }
-        progress = {entry for entry in updated if 0 <= previous[entry] < current[entry]}
-        signals = (
-            new_entries
-            | progress
-            | {
-                entry
-                for entry in updated
-                if entry[1] == latest
-                and self.visible
-                and entry[0] == self.visible.content_id
-            }
-        )
+        progress = _progress(previous, current)
+        signals = new_entries | progress
         if entry_match:
             signals.add(key)
+        if len({entry[0] for entry in signals}) > 1 or len(current) != len(page):
+            self._entry_pending = None
+            self.decision = "conflict"
+            self.reason = "conflict"
+            return
         if not signals:
             self.decision = (
                 "historical_change" if self.changes or self.reordered else "unchanged"
             )
-            return
-        if len({entry[0] for entry in signals}) > 1 or len(current) != len(page):
-            self.decision = "conflict"
-            self.reason = "conflict"
             return
         if self.phase != "playing" or not self.exclusive_profile:
             self.decision = "attribution_pending"
@@ -227,14 +239,15 @@ class Playback:
             "accepted_on_entry"
             if entry_match
             else "accepted"
-            if new_entries or not progress
+            if new_entries
             else "bookmark_progress"
         )
+        self.title_evidence = self.decision
 
     def _compare_entry(
         self,
-        current: dict[tuple[str, datetime], int | float | None],
-        key: tuple[str, datetime],
+        current: Bookmarks,
+        key: RowKey,
         row_count: int,
     ) -> None:
         baseline = self._entry_baseline
@@ -243,7 +256,7 @@ class Playback:
         if not baseline or not self.exclusive_profile or self.phase == "stopped":
             return
         previous, cutoff = baseline
-        new = {entry for entry in current.keys() - previous if entry[1] > cutoff}
+        new = {entry for entry in current.keys() - previous.keys() if entry[1] > cutoff}
         if not new:
             return
         self.changes = tuple(
@@ -251,7 +264,11 @@ class Playback:
             for identifier, stamp in sorted(new)
         )
         self.revision += 1
-        if new != {key} or len(current) != row_count:
+        if (
+            new != {key}
+            or len(current) != row_count
+            or any(entry[0] != key[0] for entry in _progress(previous, current))
+        ):
             self.decision = "conflict"
             self.reason = "conflict"
             return
