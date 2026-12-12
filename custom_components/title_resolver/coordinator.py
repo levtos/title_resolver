@@ -105,8 +105,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         if self.playback.exclusive_profile:
             try:
                 saved = await self._restart_store.async_load()
-                if saved is not None:
-                    await self._restart_store.async_remove()
+                if saved:
+                    await self._restart_store.async_save({})
                     if isinstance(saved, dict) and all(
                         isinstance(value, str) for value in saved.values()
                     ):
