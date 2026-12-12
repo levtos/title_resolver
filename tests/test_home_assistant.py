@@ -4,6 +4,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import aiohttp
 import pytest
@@ -26,6 +27,18 @@ ENTITY = "media_player.title_resolver_netflix"
 REFERENCE = "media_player.test_appletv"
 TEST_SESSION = "NetflixId=fixture; SecureNetflixId=fixture"
 PAGE = '<script>{"userInfo":{"data":{"name":"Test","userGuid":"PROFILE123"}}}</script>'
+EXAMPLES = json.loads(
+    (Path(__file__).parents[1] / "docs" / "prisma-netflix-cases.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+def _check_example(hass, name):
+    """Check the published HA input subset, without simulating a Prisma consumer."""
+    expected = EXAMPLES[name]["attributes"]
+    actual = hass.states.get(ENTITY).attributes
+    assert {key: actual[key] for key in expected} == expected
 
 
 class Response:
@@ -159,6 +172,7 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert state.attributes["title_evidence"] == "accepted"
     assert state.attributes["media_season"] == 2
     assert state.attributes["media_episode"] == 8
+    _check_example(hass, "new_episode")
     assert state.attributes["playback_state"] == "playing"
     assert state.attributes["playback_state_source"] == "reference_entity"
     assert state.attributes["current_title_quality"] == "partial_evidence"
@@ -177,6 +191,7 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     await entry.runtime_data.async_request_refresh()
     state = hass.states.get(ENTITY)
     assert state.attributes["history_bookmark"] == 120
+    _check_example(hass, "progress")
     assert state.attributes["title_evidence"] == "bookmark_progress"
     assert state.attributes["history_bookmark_changed_at"] is not None
     assert state.attributes["current_title_quality"] == "partial_evidence"
@@ -184,6 +199,7 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     await entry.runtime_data.async_request_refresh()
     held = hass.states.get(ENTITY).attributes
     assert held["candidate_decision"] == "unchanged"
+    _check_example(hass, "held")
     assert held["title_evidence"] == "bookmark_progress"
     assert held["observed_at"] == state.attributes["observed_at"]
 
@@ -282,6 +298,7 @@ async def test_clean_restart_rechecks_saved_title(hass, netflix_http, scenario):
     hass.states.async_set(REFERENCE, "playing", {"app_id": "com.netflix.Netflix"})
     await hass.async_block_till_done(wait_background_tasks=True)
     row = _row(81234568)
+    _check_example(hass, "baseline")
     queue.extend([Response(json.dumps(history(row))), Response("{}")])
     await entry.runtime_data.async_request_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -305,6 +322,7 @@ async def test_clean_restart_rechecks_saved_title(hass, netflix_http, scenario):
                 hass.states.get(ENTITY).attributes["current_title_quality"]
                 == "conflict"
             )
+            _check_example(hass, "conflict")
         await entry.runtime_data._save_restart_candidate()
         assert not await entry.runtime_data._restart_store.async_load()
         return
@@ -342,6 +360,7 @@ async def test_clean_restart_rechecks_saved_title(hass, netflix_http, scenario):
     if valid:
         assert state.attributes["media_content_id"] == "81234568"
         assert state.attributes["candidate_decision"] == "restored_after_restart"
+        _check_example(hass, "restored")
         assert state.attributes["title_evidence"] == "restored_after_restart"
         assert state.attributes["current_title_quality"] == "input_restored"
         assert state.attributes["observed_at"] == original
