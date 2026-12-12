@@ -285,7 +285,7 @@ async def test_clean_restart_rechecks_saved_title(hass, netflix_http, scenario):
         assert state.attributes["observed_at"] == original
     else:
         assert "media_title" not in state.attributes
-    assert await entry.runtime_data._restart_store.async_load() is None
+    assert await entry.runtime_data._restart_store.async_load() == {}
 
 
 async def test_playing_during_menu_request_and_loss_of_reference(hass, netflix_http):
