@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import ceil
 
 from aiohttp import DummyCookieJar
@@ -11,13 +11,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import (
     Event,
     EventStateChangedData,
+    HassJob,
     HomeAssistant,
     State,
     callback,
 )
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -43,6 +45,7 @@ from .netflix import (
 from .playback import Playback, context
 
 _LOGGER = logging.getLogger(__name__)
+RESTART_RECOVERY_WINDOW = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,19 +92,100 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._failures = 0
         self._auth_failed = False
         self._closed = False
+        self._restart_store = Store[dict[str, str]](
+            hass, 1, f"title_resolver.restart.{entry.entry_id}", atomic_writes=True
+        )
+        self._restart_candidate: dict[str, str] | None = None
 
-    @callback
-    def async_start(self) -> None:
+    async def async_start(self) -> None:
         """Listen to Apple TV state changes and load history when Netflix is active."""
         self._entry.async_on_unload(self.async_stop)
         if not self.reference:
             return
+        if self.playback.exclusive_profile:
+            try:
+                saved = await self._restart_store.async_load()
+                if saved is not None:
+                    await self._restart_store.async_remove()
+                    if isinstance(saved, dict) and all(
+                        isinstance(value, str) for value in saved.values()
+                    ):
+                        self._restart_candidate = saved
+            except HomeAssistantError, OSError:
+                _LOGGER.warning(
+                    "Could not read or consume the Netflix restart candidate"
+                )
+            self._entry.async_on_unload(
+                self.hass.async_add_shutdown_job(HassJob(self._save_restart_candidate))
+            )
         self._entry.async_on_unload(
             async_track_state_change_event(
                 self.hass, self.reference, self._reference_changed
             )
         )
         self._update_context(self.hass.states.get(self.reference))
+
+    async def _save_restart_candidate(self) -> None:
+        item = self.data.item
+        latest = self.playback.history_item
+        observed_at = self.data.observed_at
+        if (
+            self.playback.phase != "playing"
+            or not item
+            or not latest
+            or not observed_at
+            or not self.data.last_success
+            or self.poll_error
+            or (item.content_id, item.history_time)
+            != (latest.content_id, latest.history_time)
+        ):
+            return
+        now = dt_util.utcnow()
+        if now - self.data.last_success > timedelta(seconds=2 * self.playing_interval):
+            return
+        await self._restart_store.async_save(
+            {
+                "reference": self.reference,
+                "profile": self._profile_id,
+                "content_id": item.content_id,
+                "history_time": item.history_time.isoformat(),
+                "observed_at": observed_at.isoformat(),
+                "saved_at": now.isoformat(),
+            }
+        )
+
+    def _recheck_restart_candidate(self, item: Viewing | None, now: datetime) -> None:
+        saved = self._restart_candidate
+        if saved is None:
+            return
+        observed_at = dt_util.parse_datetime(saved.get("observed_at", ""))
+        saved_at = dt_util.parse_datetime(saved.get("saved_at", ""))
+        if (
+            not observed_at
+            or not saved_at
+            or observed_at.tzinfo is None
+            or saved_at.tzinfo is None
+            or not observed_at <= saved_at <= now
+            or now - saved_at > RESTART_RECOVERY_WINDOW
+            or saved.get("reference") != self.reference
+            or saved.get("profile") != self._profile_id
+            or item is None
+            or item.content_id != saved.get("content_id")
+            or item.history_time.isoformat() != saved.get("history_time")
+            or sum(row.time == item.history_time for row in item.page) != 1
+            or self.playback.visible is not None
+        ):
+            self._restart_candidate = None
+            return
+        reference = self.hass.states.get(self.reference)
+        if (
+            self.playback.phase == "playing"
+            and reference
+            and not reference.attributes.get("restored")
+            and not reference.attributes.get("assumed_state")
+        ):
+            self._restart_candidate = None
+            self.playback.restore(item, observed_at)
 
     @callback
     def async_stop(self) -> None:
@@ -136,6 +220,12 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 else "unknown"
             )
         state_changed = (local_state, app) != (self.reference_state, self.reference_app)
+        if (
+            app in {"other", "inactive"}
+            or selected == "stopped"
+            or (selected == "outside" and self.playback.phase != "outside")
+        ):
+            self._restart_candidate = None
         self.reference_state = local_state
         self.reference_app = app
         changed = self.playback.change(
@@ -285,6 +375,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         if item and (metadata := self._metadata.get(item.content_id)) is not None:
             item = self._with_metadata(item, metadata)
         self.playback.observe(item, now)
+        self._recheck_restart_candidate(item, now)
         result = self._observation(now)
         if result == self.data:
             self.async_update_listeners()

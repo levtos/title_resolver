@@ -91,6 +91,14 @@ class Playback:
     def visible(self) -> Viewing | None:
         return self.item if not self.suppressed else None
 
+    def restore(self, item: Viewing, observed_at: datetime) -> None:
+        """Publish a rechecked restart candidate without refreshing its observation time."""
+        self.item = item
+        self.accepted_at = observed_at
+        self.identity = "held"
+        self.reason = "input_restored"
+        self.decision = "restored_after_restart"
+
     def observe(self, candidate: Viewing | None, now: datetime) -> None:
         if self.phase == "outside":
             return

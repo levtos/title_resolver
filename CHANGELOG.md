@@ -1,5 +1,10 @@
 # Änderungsverlauf
 
+## 0.4.3
+
+- Prüft einen vor einem regulären Home-Assistant-Neustart bereits zugeordneten Netflix-Titel erneut und kann ihn bei gleichbleibendem Profilverlauf und aktiver Wiedergabe als wiederhergestellt anzeigen.
+- Der Live-Test des Neustartfalls am Apple TV steht aus. Der Werbefall aus 0.4.2 wurde am Apple TV bestätigt.
+
 ## 0.4.2
 
 - Vergleicht beim Wiedereintritt in Netflix den ersten Abruf mit der letzten bekannten Verlaufsseite. Bei exklusiver Profilnutzung und lokalem `playing` kann ein eindeutiger neuer Eintrag nach dem bestätigten App-Austritt als `accepted_on_entry` angezeigt werden.
