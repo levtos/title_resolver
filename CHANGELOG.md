@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## 0.4.4
+
+- Verwirft einen beim App-Wechsel vorgemerkten Titel, sobald Fortschritt eines anderen Titels widerspricht. Das gilt auch während Werbung.
+- Doppelte Verlaufszeilen können keinen Fortschritt vortäuschen. Ein sinkendes Lesezeichen erneuert die Titelbeobachtung nicht.
+- Wartet bei wiederhergestellten oder geschätzten Playerzuständen auf aktuelle Daten. Konflikte und mehrdeutige jüngste Einträge verhindern das Speichern eines Neustartkandidaten.
+- Ergänzt `title_evidence` und `netflix_series_id` an der vorhandenen Entität. Dokumentiert den Entwurf für einen eigenen Netflix-Katalog in Prisma.
+- Der Nutzer hat den Neustartfall mit 0.4.3 positiv zurückgemeldet. Die Live-Abnahme von 0.4.4 am Apple TV steht aus.
+
 ## 0.4.3
 
 - Prüft einen vor einem regulären Home-Assistant-Neustart bereits zugeordneten Netflix-Titel erneut und kann ihn bei gleichbleibendem Profilverlauf und aktiver Wiedergabe als wiederhergestellt anzeigen.

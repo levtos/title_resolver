@@ -39,7 +39,20 @@ Nach einem bestätigten Wechsel zu einer anderen App vergleicht der Resolver den
 
 Bei einem regulären Home-Assistant-Neustart kann der Resolver einen bereits zugeordneten Titel erneut prüfen. Beim Herunterfahren speichert er einen Kandidaten, wenn Netflix auf der Referenz spielt, das Profil als exklusiv eingestellt ist und ein aktueller erfolgreicher Abruf denselben Titel als jüngsten Profileintrag zeigt. Innerhalb von fünf Minuten muss dieselbe Referenz erneut Netflix und `playing` melden und ein neuer Abruf muss dieselbe Content-ID mit demselben Netflix-Zeitstempel als eindeutigen jüngsten Eintrag liefern. Die Entscheidung heißt `restored_after_restart`, die Qualität `input_restored` und `observed_at` behält seinen ursprünglichen Wert. Ohne übereinstimmende Signale bleibt der Titel unbekannt.
 
+Mit `restored` oder `assumed_state` markierte Referenzzustände gelten als unbekannt. Erst eine aktuelle Meldung des Players erlaubt wieder Abrufe. Bei Konflikten, ausstehender Zuordnung oder mehreren jüngsten Einträgen mit demselben Zeitpunkt speichert der Resolver keinen Neustartkandidaten. Eine fortgesetzte Folge weiter unten im Verlauf braucht nach dem Neustart erneut eigene Fortschrittsdaten.
+
 ### Diagnose
+
+Wenn du nachträglich prüfen möchtest, wie ein Titel erkannt wurde, lies `title_evidence` zusammen mit `observed_at`. Das Feld bleibt beim nächsten unveränderten Abruf erhalten. `candidate_decision` zeigt dagegen immer die Entscheidung des letzten Vergleichs. Ein späterer Fortschritt kann den ursprünglichen Erkennungsweg durch `bookmark_progress` ersetzen. Bei ausgeblendetem Titel ist das Feld leer.
+
+| `title_evidence` | Letzte Grundlage des sichtbaren Titels |
+|---|---|
+| `accepted` | Ein neuerer Eintrag wurde während der Sitzung erkannt. |
+| `accepted_on_entry` | Der erste Abruf nach dem App-Wechsel enthielt bereits einen eindeutigen neuen Eintrag. |
+| `bookmark_progress` | Das Lesezeichen derselben Verlaufszeile ist gestiegen. |
+| `restored_after_restart` | Der vor dem Neustart beobachtete Titel wurde erneut geprüft. |
+
+`netflix_series_id` enthält die von Netflix gelieferte Serien-ID als Text, soweit für den sichtbaren Titel verfügbar. `media_content_id` bezeichnet den Film oder die konkrete Folge. Bei fortgesetzten Folgen kann sich `history_bookmark` auf eine andere, jüngere Zeile beziehen. Es ist keine Wiedergabeposition des angezeigten Titels.
 
 Unter **Entwicklerwerkzeuge → Zustände → `media_player.title_resolver_netflix`** zeigen `reference_app`, `reference_state` und `session_phase` den lokalen Kontext. `history_selected_row` zeigt die Position des ausgewählten Eintrags in der Netflix-Antwort, beginnend bei 1. `history_first_row_time` zeigt den Zeitstempel der ersten Zeile. Mit `candidate_history_time` lässt sich prüfen, ob eine spätere Zeile der Antwort neuer war. `last_successful_poll`, `poll_interval_seconds` und `retry_in_seconds` beschreiben den Abruf. `poll_error` zeigt Abruf-, Format-, Rate-Limit- oder Authentifizierungsfehler. Bei einem Abruffehler kennzeichnet `metadata_quality: stale` den letzten verfügbaren Eintrag.
 
@@ -51,7 +64,7 @@ Unter **Entwicklerwerkzeuge → Zustände → `media_player.title_resolver_netfl
 
 Der Resolver reichert Film- und Episodentitel sowie Staffel und Folge über einen exakten ID-Treffer der MemberAPI an. Bei einer Serie zählt die konkrete Episode. Filme erhalten keine Serienfelder durch einen vorherigen Titel. Dauer und Wiedergabeposition bleiben leer, solange Netflix-Feldeinheit und Bedeutung für diese Quellen nicht verifiziert sind.
 
-[Abnahme und Vorbereitung für Prisma](docs/live-acceptance.md)
+[Live-Abnahme](docs/live-acceptance.md) · [Entwurf für den Netflix-Katalog in Prisma](docs/prisma-netflix.md)
 
 ## Entwicklung
 

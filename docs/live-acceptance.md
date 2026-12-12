@@ -27,7 +27,7 @@ Für den Test ungefähr 30 Sekunden Pollintervall verwenden und Änderungen rela
 | 8 Werbung · 9 mehrfache Werbung · 10 Pause/Wiederaufnahme · 11 Pufferung · 12 Spulen | Titel halten. Status und Zeitstempel separat beobachten. Keine aus Playerwechseln abgeleitete Sichtung. |
 | 13 eindeutiges Menü · 14 uneindeutiges Browsing | Expliziten Stopp und fehlende technische Unterscheidbarkeit separat testen. |
 | 15 Autoplay · 16 Serie/Film | ID, Titel, Typ und Serienfelder konsistent prüfen. |
-| 17 App verlassen · 18 ausschalten · 19 Neustart · 20 Referenzverlust · 30 neue App-Sitzung | Sitzung endet oder verlangt neue Baseline. Kein Titel-Restore. |
+| 17 App verlassen · 18 ausschalten · 19 Neustart · 20 Referenzverlust · 30 neue App-Sitzung | Neue Baseline. Nur beim regulären Neustart mit erfolgreich geprüftem Kandidaten ist `restored_after_restart` zulässig. |
 | 21 parallel im selben Profil · 22 ältere Zeile jenseits der ersten 50 | Keine Gerätezuordnung aus Profilzeit. Im Netflix-Browser mit **Mehr anzeigen** prüfen, ob alte Zeilen mutieren oder wieder auf Seite eins erscheinen. |
 | 23 Bookmark ohne neues Datum · 24 neues Datum bei gleicher ID | Position und Zählwert bleiben offen. Änderungen gegen die lokale Wiedergabe vergleichen. |
 | 25 Netzfehler, Reauth, verzögerte Antworten | Backoff, Wiedereinstieg und Verwerfen einer Antwort der alten Sitzung prüfen. |
@@ -35,7 +35,17 @@ Für den Test ungefähr 30 Sekunden Pollintervall verwenden und Änderungen rela
 
 Der aktuelle Abruf bleibt auf Seite eins begrenzt. AUI-Pagination ist im Universal Trakt Scrobbler implementiert. Ohne Nachweis, dass relevante Wiedergaben nur auf älteren Seiten sichtbar werden, ist ein größerer Poll-Fächer nicht gerechtfertigt. Die Änderung verwendet keine neue Netflix-Route. Playback Counter, abrufbare gerätegebundene Playback Session ID, Vollständigkeit des Filmkatalogs im deutschen Profil sowie Einheit und Aktualität des Bookmarks bleiben ungeklärt. [AUI-Referenz](https://github.com/trakt-tools/universal-trakt-scrobbler/blob/0.10.1/src/services/netflix/NetflixApi.ts)
 
+## Ergänzende Abnahme für 0.4.4
+
+Werbung mit 0.4.2 und der Neustart mit 0.4.3 wurden positiv zurückgemeldet. Die folgenden Fälle sind mit 0.4.4 noch am Gerät zu prüfen.
+
+1. Öffne eine neue Folge mit vorgeschalteter Werbung. Prüfe nach mehreren Abrufen `title_evidence` neben `candidate_decision`. Bei einem Widerspruch darf derselbe vorgemerkte Eintrag nach der Werbung ohne neue Beobachtung keinen Titel liefern.
+2. Setze eine ältere Folge fort. Bei `bookmark_progress` müssen Titel, Folge und `media_content_id` zusammenpassen. Prüfe, ob die optionale `netflix_series_id` bei der nächsten Folge gleich bleibt. Ein sinkender Bookmark allein darf `observed_at` nicht verschieben.
+3. Prüfe beim nächsten regulären Neustart mit laufendem jüngstem Titel, ob die Anzeige auf aktuelle Playerdaten wartet und nach der erneuten Prüfung den ursprünglichen Beobachtungszeitpunkt behält. App-Wechsel oder unklare Zuordnung dürfen den alten Titel nicht wiederherstellen.
+
 ## Anschluss in Prisma
+
+Der [Entwurf für die Katalogpflege und den Resolver-Typ](prisma-netflix.md) beschreibt den geprüften Prisma-Code, die offenen Entscheidungen und synthetische Abnahmefälle. Es ist keine Migration aktiv.
 
 `media.appletv.app_class` bleibt der lokale App-Kontext. Für `media.appletv.title_class` sind Provider, gerätebezogener Kontext, Netflix-Content-ID, Typ, Film-/Serien-/Episodentitel, Serien-ID und Strukturfelder als gemeinsamer Quellenframe sinnvoll. `media.playback_facts` sollte den lokalen Wiedergabestatus unabhängig vom Titel verwenden. Dazu gehören Zeitpunkt der Beobachtung, Herkunft, Restore-Kennzeichen und Quality-Reason. Fehlende Dauer und Position bleiben leer. Übernahme als interne Netflix-Quelle sollte am vorhandenen Adapter- und Evidence-Modell ansetzen. [Apple-TV-Paket](https://github.com/levtos/prisma/blob/main/src/core_contracts/apple_tv_package.py) · [HA-Adapter](https://github.com/levtos/prisma/blob/main/src/core_contracts/adapters/ha.py) · [Evidence](https://github.com/levtos/prisma/blob/main/src/core_contracts/evidence.py) · [Quality](https://github.com/levtos/prisma/blob/main/src/core_contracts/quality.py)
 
