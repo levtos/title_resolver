@@ -48,6 +48,18 @@ _LOGGER = logging.getLogger(__name__)
 RESTART_RECOVERY_WINDOW = timedelta(minutes=5)
 
 
+def _live_reference(state: State | None) -> bool:
+    return bool(
+        state
+        and not state.attributes.get("restored")
+        and not state.attributes.get("assumed_state")
+    )
+
+
+def _unique_latest(item: Viewing) -> bool:
+    return sum(row.time == item.history_time for row in item.page) == 1
+
+
 @dataclass(frozen=True, slots=True)
 class Observation:
     item: Viewing | None
@@ -126,13 +138,23 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._update_context(self.hass.states.get(self.reference))
 
     async def _save_restart_candidate(self) -> None:
+        reference = self.hass.states.get(self.reference)
         item = self.data.item
         latest = self.playback.history_item
         observed_at = self.data.observed_at
         if (
             self.playback.phase != "playing"
+            or not _live_reference(reference)
+            or context(
+                reference.state,
+                reference.attributes.get("app_id"),
+                reference.attributes.get("app_name"),
+            )
+            != "playing"
+            or self.playback.reason not in {"partial_evidence", "input_restored"}
             or not item
             or not latest
+            or not _unique_latest(latest)
             or not observed_at
             or not self.data.last_success
             or self.poll_error
@@ -172,18 +194,14 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             or item is None
             or item.content_id != saved.get("content_id")
             or item.history_time.isoformat() != saved.get("history_time")
-            or sum(row.time == item.history_time for row in item.page) != 1
+            or not _unique_latest(item)
+            or self.playback.reason in {"conflict", "attribution_pending"}
             or self.playback.visible is not None
         ):
             self._restart_candidate = None
             return
         reference = self.hass.states.get(self.reference)
-        if (
-            self.playback.phase == "playing"
-            and reference
-            and not reference.attributes.get("restored")
-            and not reference.attributes.get("assumed_state")
-        ):
+        if self.playback.phase == "playing" and _live_reference(reference):
             self._restart_candidate = None
             self.playback.restore(item, observed_at)
 
@@ -202,6 +220,9 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
 
     @callback
     def _update_context(self, state: State | None) -> None:
+        # A cached HA state cannot start a session or authorize a history delta.
+        if not _live_reference(state):
+            state = None
         local_state = state.state if state else "unknown"
         attributes = state.attributes if state else {}
         selected = context(

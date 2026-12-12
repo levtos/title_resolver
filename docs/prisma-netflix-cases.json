@@ -1,0 +1,134 @@
+{
+  "baseline": {
+    "attributes": {
+      "provider": "netflix",
+      "reference_app": "netflix",
+      "playback_state": "playing",
+      "title_identity": "unknown",
+      "current_title_quality": "unknown",
+      "title_evidence": null,
+      "candidate_decision": "baseline",
+      "attribution": null
+    },
+    "proposed": {
+      "candidate_key": null,
+      "master_key": null,
+      "seen_count_delta": 0
+    }
+  },
+  "new_episode": {
+    "attributes": {
+      "provider": "netflix",
+      "reference_app": "netflix",
+      "playback_state": "playing",
+      "title_identity": "observed",
+      "current_title_quality": "partial_evidence",
+      "title_evidence": "accepted",
+      "attribution": "exclusive_profile_correlation",
+      "media_content_id": "81234567",
+      "netflix_series_id": "81234560",
+      "media_series_title": "Example",
+      "media_title": "A new episode",
+      "media_season": 2,
+      "media_episode": 8,
+      "candidate_decision": "accepted"
+    },
+    "proposed": {
+      "candidate_key": "netflix:item:81234567",
+      "master_key": "netflix:series:81234560",
+      "seen_count_delta": 0
+    }
+  },
+  "progress": {
+    "attributes": {
+      "provider": "netflix",
+      "reference_app": "netflix",
+      "playback_state": "playing",
+      "title_identity": "observed",
+      "current_title_quality": "partial_evidence",
+      "title_evidence": "bookmark_progress",
+      "attribution": "exclusive_profile_correlation",
+      "media_content_id": "81234567",
+      "netflix_series_id": "81234560",
+      "media_series_title": "Example",
+      "media_title": "A new episode",
+      "media_season": 2,
+      "media_episode": 8,
+      "candidate_decision": "bookmark_progress"
+    },
+    "proposed": {
+      "candidate_key": "netflix:item:81234567",
+      "master_key": "netflix:series:81234560",
+      "seen_count_delta": 0
+    }
+  },
+  "held": {
+    "attributes": {
+      "provider": "netflix",
+      "reference_app": "netflix",
+      "playback_state": "playing",
+      "title_identity": "held",
+      "current_title_quality": "partial_evidence",
+      "title_evidence": "bookmark_progress",
+      "attribution": "exclusive_profile_correlation",
+      "media_content_id": "81234567",
+      "netflix_series_id": "81234560",
+      "media_series_title": "Example",
+      "media_title": "A new episode",
+      "media_season": 2,
+      "media_episode": 8,
+      "candidate_decision": "unchanged"
+    },
+    "proposed": {
+      "candidate_key": null,
+      "master_key": null,
+      "seen_count_delta": 0
+    }
+  },
+  "conflict": {
+    "attributes": {
+      "provider": "netflix",
+      "reference_app": "netflix",
+      "playback_state": "playing",
+      "title_identity": "held",
+      "current_title_quality": "conflict",
+      "title_evidence": "accepted",
+      "attribution": "exclusive_profile_correlation",
+      "media_content_id": "81234568",
+      "netflix_series_id": "81234560",
+      "media_series_title": "Example",
+      "media_title": "A new episode",
+      "media_season": 2,
+      "media_episode": 8,
+      "candidate_decision": "conflict"
+    },
+    "proposed": {
+      "candidate_key": null,
+      "master_key": null,
+      "seen_count_delta": 0
+    }
+  },
+  "restored": {
+    "attributes": {
+      "provider": "netflix",
+      "reference_app": "netflix",
+      "playback_state": "playing",
+      "title_identity": "held",
+      "current_title_quality": "input_restored",
+      "title_evidence": "restored_after_restart",
+      "attribution": "exclusive_profile_correlation",
+      "media_content_id": "81234568",
+      "netflix_series_id": "81234560",
+      "media_series_title": "Example",
+      "media_title": "A new episode",
+      "media_season": 2,
+      "media_episode": 8,
+      "candidate_decision": "restored_after_restart"
+    },
+    "proposed": {
+      "candidate_key": null,
+      "master_key": null,
+      "seen_count_delta": 0
+    }
+  }
+}

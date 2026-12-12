@@ -82,6 +82,9 @@ def test_new_entry_during_app_gap_is_accepted_when_playing(first_phase):
         playback.observe(new, playing_at)
     assert playback.visible == new
     assert playback.decision == "accepted_on_entry"
+    playback.observe(new, playing_at + timedelta(seconds=5))
+    assert playback.title_evidence == "accepted_on_entry"
+    assert playback.decision == "unchanged"
 
 
 @pytest.mark.parametrize(
@@ -137,6 +140,40 @@ def test_stopped_hides_title_until_new_evidence_and_exit_clears_session():
     playback.change("playing")
     playback.observe(FILM, NOW)
     assert playback.visible is None
+
+
+@pytest.mark.parametrize("when", ["on_entry", "while_waiting"])
+def test_competing_progress_invalidates_ad_candidate(when):
+    playback = started()
+    playback.change("outside", app_exit_at=NOW + timedelta(seconds=1))
+    playback.change("ambiguous")
+    later = NOW + timedelta(seconds=10)
+    latest = HistoryRow("222", later, None)
+    old = HistoryRow(FILM.content_id, NOW, FILM.bookmark)
+    new = replace(FILM, content_id="222", history_time=later, bookmark=None)
+    if when == "while_waiting":
+        playback.observe(replace(new, page=(latest, old)), later)
+        assert playback.decision == "attribution_pending"
+    conflict = replace(new, page=(latest, replace(old, bookmark=50)))
+    playback.observe(conflict, later)
+    assert playback.decision == "conflict"
+    playback.change("playing")
+    playback.observe(conflict, later + timedelta(seconds=5))
+    assert playback.visible is None
+    assert playback.accepted_at is None
+    assert playback.reason == "conflict"
+
+
+def test_duplicate_baseline_cannot_manufacture_bookmark_progress():
+    playback = Playback(exclusive_profile=True)
+    playback.change("playing")
+    row = HistoryRow(FILM.content_id, NOW, FILM.bookmark)
+    playback.observe(replace(FILM, page=(row, replace(row, bookmark=0))), NOW)
+    playback.observe(FILM, NOW + timedelta(seconds=1))
+    assert playback.visible is None
+    assert playback.bookmark_revision == 0
+    playback.observe(replace(FILM, bookmark=30), NOW + timedelta(seconds=2))
+    assert playback.decision == "bookmark_progress"
 
 
 def test_shared_profile_never_promotes_history():
@@ -223,6 +260,10 @@ def test_same_row_bookmark_and_distinct_title_changes():
     playback.observe(replace(FILM, bookmark=0), later)
     assert playback.bookmark_changed_at == later
     assert playback.visible.content_id == FILM.content_id
+    assert playback.identity == "held"
+    assert playback.accepted_at == NOW
+    assert playback.decision == "historical_change"
+    assert playback.title_evidence == "accepted"
     series = replace(
         FILM, content_id="222", history_time=later, content_type="tvshow", episode=2
     )
