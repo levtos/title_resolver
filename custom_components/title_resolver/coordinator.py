@@ -32,6 +32,7 @@ from .const import (
     CONF_REFERENCE_ENTITY,
     DEFAULT_MENU_POLL,
     DEFAULT_PLAYING_POLL,
+    DOMAIN,
 )
 from .netflix import (
     CatalogMetadata,
@@ -67,6 +68,16 @@ class Observation:
     last_success: datetime | None = None
 
 
+type CatalogKey = tuple[str, str | None, str]
+
+
+@dataclass(frozen=True, slots=True)
+class CachedMetadata:
+    metadata: CatalogMetadata
+    history_title: str
+    until: float
+
+
 class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     """Track a foreground session and discard responses from previous sessions."""
 
@@ -98,9 +109,11 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._timer: asyncio.TimerHandle | None = None
         self._poll: asyncio.Task | None = None
         self._catalog: asyncio.Task | None = None
-        self._metadata: dict[str, CatalogMetadata] = {}
+        self._metadata: dict[CatalogKey, CachedMetadata] = {}
+        self.catalog_status: str | None = None
         self._catalog_retry = 0.0
-        self._retry_at = 0.0
+        # A single Netflix profile shares a monotonic rate limit across reloads.
+        self._retry_at = self.hass.data.get(DOMAIN + "_retry_at", 0.0)
         self._failures = 0
         self._auth_failed = False
         self._closed = False
@@ -108,6 +121,14 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             hass, 1, f"title_resolver.restart.{entry.entry_id}", atomic_writes=True
         )
         self._restart_candidate: dict[str, str] | None = None
+
+    @property
+    def _boundary(self) -> tuple[int, int]:
+        return self.playback.generation, self.playback.stop_epoch
+
+    def _block_requests(self, delay: int) -> None:
+        self._retry_at = max(self._retry_at, self.hass.loop.time() + delay)
+        self.hass.data[DOMAIN + "_retry_at"] = self._retry_at
 
     async def async_start(self) -> None:
         """Listen to Apple TV state changes and load history when Netflix is active."""
@@ -258,7 +279,10 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             and self.playback.session_started_at is None
         ):
             self.playback.session_started_at = dt_util.utcnow()
+        if changed and selected in {"outside", "stopped"}:
+            self.catalog_status = None
         if changed or state_changed:
+            self.playback.expire(dt_util.utcnow())
             self.data = self._observation()
             self.async_update_listeners()
         if changed:
@@ -336,28 +360,29 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             await asyncio.shield(self._poll)
 
     async def _run(self) -> None:
-        generation = self.playback.generation
+        boundary = self._boundary
         try:
             await self.async_refresh()
             self._start_catalog()
         finally:
             self._poll = None
             delay = self.poll_interval or 0
-            self._schedule(delay if generation == self.playback.generation else 0)
+            self._schedule(delay if boundary == self._boundary else 0)
 
     async def _async_update_data(self) -> Observation:
-        if not self._should_poll():
+        if not self._should_poll() or self.hass.loop.time() < self._retry_at:
             return self.data
-        generation = self.playback.generation
+        boundary = self._boundary
+        started_playing = self.playback.phase == "playing"
         try:
             item = await self._client.history(self._profile_id)
         except NetflixError as error:
             if isinstance(error, NetflixRateLimit):
-                self._retry_at = max(
-                    self._retry_at, self.hass.loop.time() + error.delay
-                )
+                self._block_requests(error.delay)
+            if self._closed:
+                return self.data
             self._update_context(self.hass.states.get(self.reference))
-            if generation != self.playback.generation:
+            if boundary != self._boundary:
                 self.discarded_responses += 1
                 self.async_update_listeners()
                 return self.data
@@ -367,8 +392,9 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 self.data = self._observation()
                 raise ConfigEntryAuthFailed("Renew the Netflix web session") from None
             self._failures += 1
-            if self.playback.item:
-                self.playback.identity = "held"
+            self.playback.gap(dt_util.utcnow(), "request_failed")
+            self._restart_candidate = None
+            self.data = self._observation()
             delay = (
                 error.delay
                 if isinstance(error, NetflixRateLimit)
@@ -384,72 +410,158 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self.async_update_listeners()
             return self.data
 
+        if self._closed:
+            return self.data
         # HA may have written the new state before delivering the queued callback.
         self._update_context(self.hass.states.get(self.reference))
         now = dt_util.utcnow()
-        if generation != self.playback.generation:
+        if boundary != self._boundary:
             self.discarded_responses += 1
             self.async_update_listeners()
             return self.data
         self._failures = 0
         self.poll_error = None
-        if item and (metadata := self._metadata.get(item.content_id)) is not None:
-            item = self._with_metadata(item, metadata)
-        self.playback.observe(item, now)
-        self._recheck_restart_candidate(item, now)
+        self.playback.observe(item, now, started_playing=started_playing)
+        self._recheck_restart_candidate(self.playback.history_item, now)
+        visible = self.playback.visible
+        if visible is not self.data.item:
+            self.catalog_status = None
+            if visible and (metadata := self._cached(visible)) is not None:
+                self.catalog_status = (
+                    "cached" if self._compatible(visible, metadata) else "no_match"
+                )
+                self.playback.item = self._with_metadata(visible, metadata)
         result = self._observation(now)
         if result == self.data:
             self.async_update_listeners()
         return result
 
+    def _catalog_key(self, item: Viewing) -> CatalogKey:
+        return (item.content_id, item.series_id, self.hass.config.language)
+
+    def _cached(self, item: Viewing) -> CatalogMetadata | None:
+        key = self._catalog_key(item)
+        result = self._metadata.get(key)
+        if result is None:
+            return None
+        if self.hass.loop.time() >= result.until:
+            del self._metadata[key]
+            return None
+        if item.title not in (result.history_title, result.metadata.title):
+            # A later correction must not be overwritten by an older catalog label.
+            return CatalogMetadata()
+        return result.metadata
+
     @callback
     def _start_catalog(self) -> None:
         item = self.data.item
-        if not item or self._closed or self.poll_error:
+        if (
+            not item
+            or self._closed
+            or self.poll_error
+            or self._catalog is not None
+            or self.playback.phase != "playing"
+            or (self.playback.identity == "held" and self.catalog_status is not None)
+            or self.playback.reason not in {"partial_evidence", "input_restored"}
+            or self.hass.loop.time() < max(self._retry_at, self._catalog_retry)
+            or self._cached(item) is not None
+        ):
             return
-        if item.content_id in self._metadata:
-            self._apply_metadata(item, self._metadata[item.content_id])
-        elif self._catalog is None and self.hass.loop.time() >= self._catalog_retry:
-            self._catalog = self._entry.async_create_background_task(
-                self.hass,
-                self._enrich(item, self.playback.generation),
-                "Title Resolver Netflix catalog",
-                eager_start=False,
-            )
+        self._catalog = self._entry.async_create_background_task(
+            self.hass,
+            self._enrich(item, self._boundary, self._catalog_key(item)),
+            "Title Resolver Netflix catalog",
+            eager_start=False,
+        )
 
-    async def _enrich(self, item: Viewing, generation: int) -> None:
+    def _current_item(
+        self, item: Viewing, boundary: tuple[int, int], key: CatalogKey
+    ) -> bool:
+        if self._closed:
+            return False
+        self._update_context(self.hass.states.get(self.reference))
+        return (
+            self._boundary == boundary
+            and self.playback.reason in {"partial_evidence", "input_restored"}
+            and self.data.item is item
+            and self._catalog_key(item) == key
+            and not self.poll_error
+        )
+
+    async def _enrich(
+        self, item: Viewing, boundary: tuple[int, int], key: CatalogKey
+    ) -> None:
         try:
+            if (
+                not self._current_item(item, boundary, key)
+                or self.hass.loop.time() < self._retry_at
+            ):
+                return
             language = self.hass.config.language
             metadata = await self._client.metadata(
                 item, {"de": "de-DE", "en": "en-US"}.get(language, language)
             )
         except NetflixError as error:
-            delay = error.delay if isinstance(error, NetflixRateLimit) else 300
-            self._catalog_retry = self.hass.loop.time() + delay
             if isinstance(error, NetflixRateLimit):
-                self._retry_at = max(self._retry_at, self._catalog_retry)
-                if self._poll is None:
-                    self._schedule(delay)
+                self._block_requests(error.delay)
+                if self._poll is None and not self._closed:
+                    self._schedule(error.delay)
+            if self._current_item(item, boundary, key):
+                if not isinstance(error, NetflixRateLimit):
+                    self._catalog_retry = self.hass.loop.time() + 300
+                self.catalog_status = (
+                    "rate_limited"
+                    if isinstance(error, NetflixRateLimit)
+                    else "request_failed"
+                )
+                self.async_update_listeners()
         else:
+            if not self._current_item(item, boundary, key):
+                return
             if len(self._metadata) >= 128:
                 self._metadata.pop(next(iter(self._metadata)))
-            self._metadata[item.content_id] = metadata
-            self._update_context(self.hass.states.get(self.reference))
-            if generation == self.playback.generation:
-                self._apply_metadata(item, metadata)
-        finally:
-            self._catalog = None
-
-    @callback
-    def _apply_metadata(self, item: Viewing, metadata: CatalogMetadata) -> None:
-        if self.data.item == item:
+            valid = self._compatible(item, metadata)
+            self.catalog_status = "matched" if valid else "no_match"
+            self._metadata[key] = CachedMetadata(
+                metadata if valid else CatalogMetadata(),
+                item.title,
+                self.hass.loop.time() + (3600 if valid else 300),
+            )
             enriched = self._with_metadata(item, metadata)
             if enriched != item:
                 self.playback.item = enriched
                 self.async_set_updated_data(self._observation())
+            else:
+                self.async_update_listeners()
+        finally:
+            self._catalog = None
+            if (
+                not self._closed
+                and self.data.item is not item
+                and self._boundary == boundary
+            ):
+                self._start_catalog()
+
+    @staticmethod
+    def _compatible(item: Viewing, metadata: CatalogMetadata) -> bool:
+        return bool(
+            metadata.content_type
+            and (not item.content_type or item.content_type == metadata.content_type)
+            and (not item.series_id or metadata.content_type == "tvshow")
+            and (
+                not item.season or not metadata.season or item.season == metadata.season
+            )
+            and (
+                not item.episode
+                or not metadata.episode
+                or item.episode == metadata.episode
+            )
+        )
 
     @staticmethod
     def _with_metadata(item: Viewing, metadata: CatalogMetadata) -> Viewing:
+        if not NetflixCoordinator._compatible(item, metadata):
+            return item
         return replace(
             item,
             title=metadata.title or item.title,

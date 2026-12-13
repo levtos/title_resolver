@@ -4,8 +4,9 @@ import json
 import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from http import HTTPStatus
-from math import isfinite
+from math import ceil, isfinite
 from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
@@ -46,6 +47,22 @@ class NetflixAuthError(NetflixError):
 
 class NetflixResponseError(NetflixError):
     """Netflix returned a response outside the supported format."""
+
+
+def _retry_after(value: str) -> int:
+    """Respect server deadlines, including absolute dates and long delays."""
+    value = value.strip()
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip("0") or "0"
+        # Beyond the representable calendar, stay blocked for this runtime.
+        return max(120, int(digits) if len(digits) <= 12 else 10**12)
+    try:
+        until = parsedate_to_datetime(value)
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        return max(120, ceil((until - datetime.now(UTC)).total_seconds()))
+    except ValueError, TypeError, OverflowError:
+        return 300
 
 
 class NetflixRateLimit(NetflixError):
@@ -89,6 +106,7 @@ class Viewing:
     history_row_index: int = 0
     history_first_time: datetime | None = None
     page: tuple[HistoryRow, ...] = ()
+    incomplete: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,7 +216,7 @@ def parse_history(payload: Any) -> Viewing | None:
                 viewing.content_id, viewing.history_time, viewing.bookmark, viewing
             )
         )
-    return replace(latest, page=tuple(page))
+    return replace(latest, page=tuple(page), incomplete=len(valid) != len(rows))
 
 
 def _viewing(
@@ -327,12 +345,7 @@ class NetflixClient:
                     raise NetflixAuthError("Netflix rejected the session")
                 if response.status == HTTPStatus.TOO_MANY_REQUESTS:
                     value = response.headers.get("Retry-After", "")
-                    delay = (
-                        max(120, min(int(value), 86400))
-                        if re.fullmatch(r"[0-9]{1,8}", value)
-                        else 300
-                    )
-                    raise NetflixRateLimit(delay)
+                    raise NetflixRateLimit(_retry_after(value))
                 if 300 <= response.status < 400:
                     try:
                         location = url.join(URL(response.headers["Location"]))

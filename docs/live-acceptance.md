@@ -1,5 +1,7 @@
 # Live-Abnahme und Prisma-Vorbereitung
 
+Für Version 0.5.0 gilt ergänzend die [Abnahme des Stabilitätsupdates](reliability.md#live-abnahme). Die früheren Überlegungen zu Prisma sind historisch.
+
 ## Ausgangsbefund
 
 Release `v0.3.2` zeigt auf `b4e6add`. PR #1 wurde danach in `3ca154e` gemergt, ohne das Manifest anzuheben oder einen neuen Release zu veröffentlichen. Ein Neustart mit dem veröffentlichten Paket lädt deshalb weiterhin Code ohne die vier Diagnoseattribute. Der neue Stand meldet `resolver_version` aus dem geladenen Manifest. Die produktiv geladenen Dateien wurden für diese Diagnose nicht abgefragt. [Releases](https://github.com/levtos/title_resolver/releases) · [HACS-Versionierung](https://hacs.dev/docs/publish/start/)

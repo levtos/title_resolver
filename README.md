@@ -21,13 +21,19 @@ Netflix blockiert seine Anmeldeseite im iFrame. Die Anmeldung findet deshalb in 
 
 Die Cookie-Werte sind Zugangsdaten. Die Integration filtert den eingefügten Header auf `NetflixId`, `SecureNetflixId` und, wenn vorhanden, `nfvdid`. Home Assistant speichert sie im lokalen Integrationseintrag. Die HA-Konfigurationsdaten und Backups enthalten sie daher im Klartext, sofern das jeweilige Backup nicht verschlüsselt ist. Der Client sendet sie ausschließlich per HTTPS an `www.netflix.com` und folgt keinen Weiterleitungen auf andere Hosts. Teile den Cookie-Header weder in GitHub-Issues noch in Chats oder Logs.
 
+## Zuverlässigkeit ab 0.5.0
+
+Erscheint die nächste Folge während einer uneindeutigen Unterbrechung, hält der Resolver den bisherigen Titel und kann die neue Folge vormerken. Ein bei `playing` gestarteter Abruf muss den Eintrag eindeutig bestätigen. Das funktioniert auch bei unverändertem Verlauf nach der Unterbrechung. Ohne eindeutige Profildaten bleiben Wiederholungen und manche automatischen Wechsel unerkennbar. Es gibt keine eigene Werbeerkennung.
+
+Die Vormerkung und die Anzeige bei einem ungeklärten Wechsel sind auf zehn Minuten begrenzt. Die Prüfung erfolgt bei der nächsten Auswertung. Eine normale Pause oder ein unveränderter Film lösen diesen Ablauf nicht aus. [Entscheidungsregeln, Fehlerfälle und Abnahme](docs/reliability.md)
+
 ## Wiedergabe-Referenz und Betrieb
 
 Wähle unter **Einstellungen → Geräte & Dienste → Title Resolver → Konfigurieren** die optionale Media-Player-Referenz. Für die beschriebene Installation ist das `media_player.living_appletv`. Ein exklusiv auf dieser Referenz genutztes Netflix-Profil kann ausdrücklich für eine vorläufige Titelzuordnung freigegeben werden. Für geteilte Profile bleibt die Live-Titelzuordnung aus.
 
 Die native Apple-TV-Integration liefert bei verfügbarer App-Erkennung `app_id` und `app_name`. Title Resolver erkennt Netflix an der App-ID und nutzt den App-Namen, wenn die ID fehlt. Der lokale Wiedergabestatus bestimmt das Abrufintervall. Fehlende App-Informationen führen zu leeren Medienattributen. [Apple-TV-Implementierung in Home Assistant](https://github.com/home-assistant/core/blob/dev/homeassistant/components/apple_tv/media_player.py)
 
-Beim Öffnen von Netflix ruft Home Assistant den Titelverlauf ab. Das Menü-Intervall beträgt standardmäßig 10 Sekunden, bei aktiver Wiedergabe sind es 5 Sekunden. Beide Werte sind unter **Konfigurieren** bis 300 Sekunden einstellbar. Beim Starten und Fortsetzen wird sofort abgefragt. Im Menü kann auch `homeassistant.update_entity` einen Abruf anstoßen. Während einer Pause bleibt das erste erfolgreiche Ergebnis sichtbar und regelmäßige Abfragen ruhen. Außerhalb von Netflix gibt es keine Verlaufsabfragen. Abruffehler führen zu wachsendem Backoff. HTTP 429 führt zu einer Pause gemäß numerischem `Retry-After` oder einem konservativen Ersatzwert. Diese Sperren gelten auch für manuelle Abrufe.
+Beim Öffnen von Netflix ruft Home Assistant den Titelverlauf ab. Das Menü-Intervall beträgt standardmäßig 10 Sekunden, bei aktiver Wiedergabe sind es 5 Sekunden. Beide Werte sind unter **Konfigurieren** bis 300 Sekunden einstellbar. Beim Starten und Fortsetzen wird sofort abgefragt, sofern kein Abruf läuft und keine Sperrfrist besteht. Im Menü kann auch `homeassistant.update_entity` einen Abruf anstoßen. In einer Pause ruhen die regelmäßigen Abfragen nach der ersten beantworteten History-Anfrage. Fehlt diese, ist ein erster Abruf mit Fehlerwiederholung möglich. Außerhalb von Netflix gibt es keine Verlaufsabfragen. Abruffehler führen zu wachsendem Backoff. HTTP 429 führt zu einer Pause gemäß `Retry-After` (Sekunden oder HTTP-Datum, mindestens 120 Sekunden, bei ungültiger Angabe 300 Sekunden). Diese Sperren gelten auch für manuelle Abrufe.
 
 Der Web-Endpunkt hat keine dokumentierte öffentliche Abrufquote. Die Standardintervalle entsprechen bei kurzen Antworten bis zu ungefähr zwölf Verlaufsabfragen pro Minute bei Wiedergabe bzw. sechs im Menü, zusätzlich zu einzelnen Startabfragen. Ein längeres Intervall reduziert diese Last. Netflix schränkt automatisierten Zugriff ohne ausdrückliche Erlaubnis ein. Die Intervalle sind keine Aussage zur Zulässigkeit oder zu garantierten Antwortzeiten. [Netflix-Nutzungsbedingungen, Abschnitt 1.8](https://help.netflix.com/de/legal/termsofuse)
 
@@ -43,7 +49,7 @@ Mit `restored` oder `assumed_state` markierte Referenzzustände gelten als unbek
 
 ### Diagnose
 
-Wenn du nachträglich prüfen möchtest, wie ein Titel erkannt wurde, lies `title_evidence` zusammen mit `observed_at`. Das Feld bleibt beim nächsten unveränderten Abruf erhalten. `candidate_decision` zeigt dagegen immer die Entscheidung des letzten Vergleichs. Ein späterer Fortschritt kann den ursprünglichen Erkennungsweg durch `bookmark_progress` ersetzen. Bei ausgeblendetem Titel ist das Feld leer.
+Wenn du nachträglich prüfen möchtest, wie ein Titel erkannt wurde, lies `title_evidence` zusammen mit `observed_at`. Das Feld bleibt beim nächsten unveränderten Abruf erhalten. `candidate_decision` zeigt dagegen immer die Entscheidung des letzten Vergleichs. `candidate_pending` zeigt eine noch ausstehende Bestätigung an. `catalog_status` beschreibt die optionale Metadatenanreicherung. Ein späterer Fortschritt kann den ursprünglichen Erkennungsweg durch `bookmark_progress` ersetzen. Bei ausgeblendetem Titel ist das Feld leer.
 
 | `title_evidence` | Letzte Grundlage des sichtbaren Titels |
 |---|---|
@@ -64,7 +70,7 @@ Unter **Entwicklerwerkzeuge → Zustände → `media_player.title_resolver_netfl
 
 Der Resolver reichert Film- und Episodentitel sowie Staffel und Folge über einen exakten ID-Treffer der MemberAPI an. Bei einer Serie zählt die konkrete Episode. Filme erhalten keine Serienfelder durch einen vorherigen Titel. Dauer und Wiedergabeposition bleiben leer, solange Netflix-Feldeinheit und Bedeutung für diese Quellen nicht verifiziert sind.
 
-[Live-Abnahme](docs/live-acceptance.md) · [Entwurf für den Netflix-Katalog in Prisma](docs/prisma-netflix.md)
+[Live-Abnahme](docs/live-acceptance.md) · [Prisma 1.1.0 und Apple-TV-Katalog](docs/reliability.md#prisma)
 
 ## Entwicklung
 

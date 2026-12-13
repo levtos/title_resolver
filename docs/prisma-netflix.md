@@ -1,6 +1,8 @@
 # Netflix in der Prisma-Katalogpflege
 
-**Entwurf für die spätere Umsetzung.** Stand des Vergleichs ist [Prisma d1c80df](https://github.com/levtos/prisma/blob/d1c80dfc4b62696633785b4cfefaf2c38a7c5db3/docs/uebergabe.md#8-entscheidungen-für-den-bereich-media--titelkataloge). Dieser Entwurf enthält keine importierbare Konfiguration. Katalog, Typen und Verbindungen existieren in Prisma noch nicht.
+**Historischer Entwurf, durch [Prisma #268](https://github.com/levtos/prisma/issues/268) abgelöst.** Für Prisma ab 1.1.0 gilt der [gemeinsame Apple-TV-Katalog](reliability.md#prisma). Die folgenden Abschnitte dokumentieren ausschließlich den früheren Plan.
+
+Stand des Vergleichs ist [Prisma d1c80df](https://github.com/levtos/prisma/blob/d1c80dfc4b62696633785b4cfefaf2c38a7c5db3/docs/uebergabe.md#8-entscheidungen-für-den-bereich-media--titelkataloge). Dieser Entwurf enthält keine importierbare Konfiguration. Katalog, Typen und Verbindungen existieren in Prisma noch nicht.
 
 ## Empfehlung
 

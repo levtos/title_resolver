@@ -271,7 +271,7 @@ def test_same_row_bookmark_and_distinct_title_changes():
     assert playback.visible == series
     assert playback.bookmark_changed_at is None
     film = replace(FILM, content_id="333", history_time=later + timedelta(seconds=1))
-    playback.observe(film, later)
+    playback.observe(film, film.history_time)
     assert playback.visible == film
     assert playback.visible.episode is None
 

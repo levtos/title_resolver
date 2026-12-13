@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## 0.5.0
+
+- Der Resolver kann nach einer Unterbrechung die nächste Folge erkennen, auch wenn der Verlauf beim Fortsetzen unverändert bleibt. Der bisherige Titel bleibt während der Prüfung sichtbar.
+- Ein ungeklärter Wechsel bleibt höchstens zehn Minuten vorgemerkt. Normale Pausen erhalten den Titel. Verspätete Antworten vor einem Stopp oder App-Wechsel werden verworfen.
+- Unvollständige Verlaufsdaten und zukünftige Zeitstempel lösen keinen Titelwechsel aus. Die optionale Katalogergänzung prüft den aktuellen Titel und widersprüchliche Angaben.
+- Bei einer Abrufsperre versteht der Resolver auch HTTP-Datumsangaben. Die Sperre gilt für manuelle Abrufe und bleibt bei einem Reload erhalten.
+- `candidate_pending` und `catalog_status` erklären den aktuellen Stand. Abrufintervalle und Prisma-Evidenzwerte bleiben unverändert.
+
 ## 0.4.4
 
 - Verwirft einen beim App-Wechsel vorgemerkten Titel, sobald Fortschritt eines anderen Titels widerspricht. Das gilt auch während Werbung.
