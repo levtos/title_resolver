@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import timedelta
 from email.utils import format_datetime
 
@@ -248,9 +249,9 @@ async def test_empty_catalog_expires_without_polling_held_content(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert active.catalog_status == "no_match"
     key = active._catalog_key(active.data.item)
-    metadata, until = active._metadata[key]
-    assert 299 <= until - hass.loop.time() <= 300
-    active._metadata[key] = (metadata, hass.loop.time() - 1)
+    cached = active._metadata[key]
+    assert 299 <= cached.until - hass.loop.time() <= 300
+    active._metadata[key] = replace(cached, until=hass.loop.time() - 1)
     before = len(calls)
     queue.append(reply(a))
     await active.async_request_refresh()
@@ -282,3 +283,26 @@ async def test_recover_after_error_without_cross_gap_progress(
     await active.async_request_refresh()
     assert active.playback.decision == "bookmark_progress"
     assert active.playback.reason == "partial_evidence"
+
+
+async def test_cached_title_cannot_replace_later_history_correction(
+    hass, active, netflix_http
+):
+    queue, _ = netflix_http
+    a = {**film(2), "bookmark": 10}
+    queue.extend(
+        [
+            reply(a),
+            Response(
+                json.dumps({"video": {"id": 2, "type": "movie", "title": "Prior"}})
+            ),
+        ]
+    )
+    await active.async_request_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert active.data.item.title == "Prior"
+    queue.append(reply({**a, "title": "Corrected", "bookmark": 20}))
+    await active.async_request_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert active.data.item.title == "Corrected"
+    assert active.catalog_status == "no_match"

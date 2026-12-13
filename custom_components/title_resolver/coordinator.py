@@ -68,6 +68,16 @@ class Observation:
     last_success: datetime | None = None
 
 
+type CatalogKey = tuple[str, str | None, str]
+
+
+@dataclass(frozen=True, slots=True)
+class CachedMetadata:
+    metadata: CatalogMetadata
+    history_title: str
+    until: float
+
+
 class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     """Track a foreground session and discard responses from previous sessions."""
 
@@ -99,7 +109,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._timer: asyncio.TimerHandle | None = None
         self._poll: asyncio.Task | None = None
         self._catalog: asyncio.Task | None = None
-        self._metadata: dict[tuple, tuple[CatalogMetadata, float]] = {}
+        self._metadata: dict[CatalogKey, CachedMetadata] = {}
         self.catalog_status: str | None = None
         self._catalog_retry = 0.0
         # A single Netflix profile shares a monotonic rate limit across reloads.
@@ -426,7 +436,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self.async_update_listeners()
         return result
 
-    def _catalog_key(self, item: Viewing) -> tuple:
+    def _catalog_key(self, item: Viewing) -> CatalogKey:
         return (item.content_id, item.series_id, self.hass.config.language)
 
     def _cached(self, item: Viewing) -> CatalogMetadata | None:
@@ -434,11 +444,13 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         result = self._metadata.get(key)
         if result is None:
             return None
-        metadata, until = result
-        if self.hass.loop.time() >= until:
+        if self.hass.loop.time() >= result.until:
             del self._metadata[key]
             return None
-        return metadata
+        if item.title not in (result.history_title, result.metadata.title):
+            # A later correction must not be overwritten by an older catalog label.
+            return CatalogMetadata()
+        return result.metadata
 
     @callback
     def _start_catalog(self) -> None:
@@ -463,7 +475,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         )
 
     def _current_item(
-        self, item: Viewing, boundary: tuple[int, int], key: tuple
+        self, item: Viewing, boundary: tuple[int, int], key: CatalogKey
     ) -> bool:
         if self._closed:
             return False
@@ -477,7 +489,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         )
 
     async def _enrich(
-        self, item: Viewing, boundary: tuple[int, int], key: tuple
+        self, item: Viewing, boundary: tuple[int, int], key: CatalogKey
     ) -> None:
         try:
             if (
@@ -510,8 +522,9 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 self._metadata.pop(next(iter(self._metadata)))
             valid = self._compatible(item, metadata)
             self.catalog_status = "matched" if valid else "no_match"
-            self._metadata[key] = (
+            self._metadata[key] = CachedMetadata(
                 metadata if valid else CatalogMetadata(),
+                item.title,
                 self.hass.loop.time() + (3600 if valid else 300),
             )
             enriched = self._with_metadata(item, metadata)

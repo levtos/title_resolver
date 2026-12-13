@@ -40,6 +40,8 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
     _attr_supported_features = MediaPlayerEntityFeature(0)
     _unrecorded_attributes = frozenset(
         {
+            "candidate_pending",
+            "catalog_status",
             "history_bookmark",
             "history_page_changes",
             "last_successful_poll",
