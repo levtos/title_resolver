@@ -177,3 +177,108 @@ async def test_metadata_mismatch():
         )
         == FILM
     )
+
+
+async def test_catalog_response_after_newer_item(hass, active, netflix_http):
+    queue, calls = netflix_http
+    started, late = asyncio.Event(), hass.loop.create_future()
+    queue.extend([reply(film(2)), (started, late)])
+    await active.async_request_refresh()
+    await asyncio.wait_for(started.wait(), 2)
+    queue.extend(
+        [
+            reply(film(3)),
+            Response(
+                json.dumps({"video": {"id": 3, "type": "movie", "title": "Exact B"}})
+            ),
+        ]
+    )
+    await active.async_request_refresh()
+    observed = active.data.observed_at
+    late.set_result(
+        Response(
+            json.dumps({"video": {"id": 2, "type": "movie", "title": "Obsolete A"}})
+        )
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not queue
+    assert calls[-1][2]["params"]["movieid"] == "3"
+    assert active.data.item.title == "Exact B"
+    assert active.data.observed_at == observed
+    assert active._cached(active.data.item).title == "Exact B"
+    assert len(active._metadata) == 1
+
+
+async def test_unload_during_both_requests(hass, active, netflix_http):
+    queue, _ = netflix_http
+    catalog, history_started = asyncio.Event(), asyncio.Event()
+    a, b = hass.loop.create_future(), hass.loop.create_future()
+    queue.extend([reply(film(2)), (catalog, a), (history_started, b)])
+    await active.async_request_refresh()
+    await asyncio.wait_for(catalog.wait(), 2)
+    active._cancel_timer()
+    active._launch()
+    await asyncio.wait_for(history_started.wait(), 2)
+    assert await hass.config_entries.async_unload(active._entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert a.cancelled() and b.cancelled()
+    assert active._timer is active._poll is active._catalog is None
+    assert active._closed
+
+
+async def test_rate_limit_from_catalog_also_blocks_history(hass, active, netflix_http):
+    queue, calls = netflix_http
+    queue.extend([reply(film(2)), Response(status=429, headers={"Retry-After": "900"})])
+    await active.async_request_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert active.catalog_status == "rate_limited"
+    assert active.retry_in_seconds >= 899
+    before = len(calls)
+    await active.async_request_refresh()
+    assert len(calls) == before
+
+
+async def test_empty_catalog_expires_without_polling_held_content(
+    hass, active, netflix_http
+):
+    queue, calls = netflix_http
+    a = film(2)
+    queue.extend([reply(a), Response("{}")])
+    await active.async_request_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert active.catalog_status == "no_match"
+    key = active._catalog_key(active.data.item)
+    metadata, until = active._metadata[key]
+    assert 299 <= until - hass.loop.time() <= 300
+    active._metadata[key] = (metadata, hass.loop.time() - 1)
+    before = len(calls)
+    queue.append(reply(a))
+    await active.async_request_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(calls) == before + 1
+    assert active.playback.identity == "held"
+
+
+async def test_recover_after_error_without_cross_gap_progress(
+    hass, active, netflix_http
+):
+    queue, _ = netflix_http
+    a = {**film(2), "bookmark": 10}
+    queue.extend([reply(a), Response("{}")])
+    await active.async_request_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    original = active.data.observed_at
+    queue.append(Response(status=503))
+    await active.async_request_refresh()
+    assert active.retry_in_seconds == 15
+    active._retry_at = hass.loop.time()
+    queue.append(reply({**a, "bookmark": 20}))
+    await active.async_request_refresh()
+    attrs = hass.states.get(ENTITY).attributes
+    assert attrs["poll_error"] is None
+    assert attrs["current_title_quality"] == "stale"
+    assert active.data.observed_at == original
+    queue.append(reply({**a, "bookmark": 21}))
+    await active.async_request_refresh()
+    assert active.playback.decision == "bookmark_progress"
+    assert active.playback.reason == "partial_evidence"

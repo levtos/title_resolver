@@ -360,7 +360,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._schedule(delay if boundary == self._boundary else 0)
 
     async def _async_update_data(self) -> Observation:
-        if not self._should_poll():
+        if not self._should_poll() or self.hass.loop.time() < self._retry_at:
             return self.data
         boundary = self._boundary
         started_playing = self.playback.phase == "playing"
@@ -449,6 +449,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             or self.poll_error
             or self._catalog is not None
             or self.playback.phase != "playing"
+            or (self.playback.identity == "held" and self.catalog_status is not None)
             or self.playback.reason not in {"partial_evidence", "input_restored"}
             or self.hass.loop.time() < max(self._retry_at, self._catalog_retry)
             or self._cached(item) is not None
@@ -469,6 +470,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._update_context(self.hass.states.get(self.reference))
         return (
             self._boundary == boundary
+            and self.playback.reason in {"partial_evidence", "input_restored"}
             and self.data.item is item
             and self._catalog_key(item) == key
             and not self.poll_error
@@ -520,7 +522,11 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 self.async_update_listeners()
         finally:
             self._catalog = None
-            if not self._closed and self.data.item is not item:
+            if (
+                not self._closed
+                and self.data.item is not item
+                and self._boundary == boundary
+            ):
                 self._start_catalog()
 
     @staticmethod

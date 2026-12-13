@@ -21,13 +21,16 @@ class Pending:
     since: datetime
     bookmark: int | float | None
 
-    def confirmed(self, current: Bookmarks, latest: RowKey) -> bool:
+    def confirmed(
+        self, previous: Bookmarks, current: Bookmarks, latest: RowKey
+    ) -> bool:
         if self.key not in current:
             return False
         if self.evidence != "bookmark_progress" and self.key != latest:
             return False
         value = current[self.key]
-        return self.bookmark is None or value is not None and value >= self.bookmark
+        prior = previous.get(self.key, self.bookmark)
+        return prior is None or value is not None and value >= prior
 
 
 def _bookmarks(page: tuple[HistoryRow, ...]) -> Bookmarks:
@@ -153,7 +156,10 @@ class Playback:
 
     def expire(self, now: datetime) -> bool:
         """Expire unresolved transitions, never an ordinary pause or stable title."""
-        if self.pending and now - self.pending.since >= UNCERTAINTY_WINDOW:
+        pending_expired = (
+            self.pending is not None and now - self.pending.since >= UNCERTAINTY_WINDOW
+        )
+        if pending_expired:
             self.pending = None
             self.decision = "pending_expired"
         if self._uncertain_since and now - self._uncertain_since >= UNCERTAINTY_WINDOW:
@@ -163,7 +169,7 @@ class Playback:
             self.reason = "input_unknown"
             self.decision = "hold_expired"
             return True
-        return False
+        return pending_expired
 
     def gap(self, now: datetime, decision: str) -> None:
         """Break comparison across missing data without refreshing a held item."""
@@ -265,7 +271,7 @@ class Playback:
         progress = _progress(previous, current)
         signals = new_entries | progress
         pending = self.pending
-        if pending and not pending.confirmed(current, key):
+        if pending and not pending.confirmed(previous, current, key):
             self.pending = pending = None
             self.decision = "pending_invalidated"
             if not signals and len(current) == len(page):
@@ -314,6 +320,9 @@ class Playback:
             or not self.exclusive_profile
             or matched is None
         ):
+            if selected and self.visible and selected[0] == self.visible.content_id:
+                self.decision = "held_progress"
+                return
             self.decision = "attribution_pending"
             self._uncertain(now, "attribution_pending")
             if (
@@ -326,7 +335,6 @@ class Playback:
                     or (not started_playing and self.phase == "playing")
                 )
                 and self.visible
-                and selected[0] != self.visible.content_id
             ):
                 self.pending = Pending(selected, evidence, now, current[selected])
             return

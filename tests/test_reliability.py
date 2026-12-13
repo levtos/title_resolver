@@ -167,3 +167,47 @@ def test_tie_reorder_and_title_correction(player):
     assert player.identity == "held"
     observe(player, 30, {**row(2, 20), "title": "Corrected"})
     assert player.visible.title == "Corrected"
+
+
+def test_same_title_progress_in_break_does_not_expire_stable_hold(player):
+    original = player.accepted_at
+    observe(player, 10, row(1, 11), phase="ambiguous")
+    assert observe(player, 800, row(1, 11)) == "1"
+    assert player.identity == "held"
+    assert player.accepted_at == original
+
+
+def test_pending_reset_after_intermediate_rise(player):
+    for seconds, bookmark in [(10, 10), (20, 50), (30, 20)]:
+        observe(player, seconds, row(2, bookmark), row(1), phase="ambiguous")
+    assert observe(player, 35, row(2, 20), row(1)) == "1"
+    assert player.pending is None
+
+
+def test_entry_expires_and_is_not_resurrected(player):
+    player.change("outside", app_exit_at=NOW + timedelta(seconds=6))
+    b = row(2, stamp=9)
+    observe(player, 10, b, phase="ambiguous")
+    assert observe(player, 610, b) is None
+    assert player.pending is None
+    assert observe(player, 620, b) is None
+
+
+def test_delayed_response_needs_live_recheck(player):
+    player.observe(
+        parse_history(history(row(2))),
+        NOW + timedelta(seconds=10),
+        started_playing=False,
+    )
+    assert player.identity == "held"
+    assert player.pending
+    assert observe(player, 15, row(2)) == "2"
+
+
+def test_invalid_page_cancels_pending_and_requires_new_comparison(player):
+    observe(player, 10, row(2), phase="ambiguous")
+    observe(player, 15, row(2), {"date": 0})
+    assert not player.pending
+    assert player.reason == "stale"
+    assert observe(player, 20, row(2, 11)) == "1"
+    assert observe(player, 25, row(2, 12)) == "2"
