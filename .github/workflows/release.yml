@@ -1,0 +1,12 @@
+name: HACS stable release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: write
+jobs:
+  release:
+    uses: Levtos/control/.github/workflows/hacs-stable-release.yml@e3bc09da31838250258d3daf5e3b7a716f3d87ce
+    with:
+      manifest_path: custom_components/title_resolver/manifest.json
+      tag: ${{ github.ref_name }}
