@@ -1,12 +1,33 @@
 """Resolve session identity from local context and normalized profile history."""
 
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from .netflix import HistoryRow, Viewing
 
 NETFLIX_APP = "com.netflix.netflix"
 type RowKey = tuple[str, datetime]
 type Bookmarks = dict[RowKey, int | float | None]
+
+
+# Two maximum configured poll intervals. Never slide on unchanged responses.
+UNCERTAINTY_WINDOW = timedelta(minutes=10)
+
+
+@dataclass(frozen=True, slots=True)
+class Pending:
+    key: RowKey
+    evidence: str
+    since: datetime
+    bookmark: int | float | None
+
+    def confirmed(self, current: Bookmarks, latest: RowKey) -> bool:
+        if self.key not in current:
+            return False
+        if self.evidence != "bookmark_progress" and self.key != latest:
+            return False
+        value = current[self.key]
+        return self.bookmark is None or value is not None and value >= self.bookmark
 
 
 def _bookmarks(page: tuple[HistoryRow, ...]) -> Bookmarks:
@@ -52,6 +73,7 @@ class Playback:
     def __init__(self, *, exclusive_profile: bool = False) -> None:
         self.exclusive_profile = exclusive_profile
         self.generation = 0
+        self.stop_epoch = 0
         self.phase = "outside"
         self._entry_baseline: tuple[Bookmarks, datetime] | None = None
         self._reset()
@@ -71,7 +93,8 @@ class Playback:
         self.bookmark_revision = 0
         self.session_started_at: datetime | None = None
         self.has_history_response = False
-        self._entry_pending: RowKey | None = None
+        self.pending: Pending | None = None
+        self._uncertain_since: datetime | None = None
         self.title_evidence: str | None = None
         self.identity = "unknown"
         self.reason = "input_unknown"
@@ -96,8 +119,11 @@ class Playback:
         if previous == phase:
             return False
         self.phase = phase
+        if "stopped" in (previous, phase):
+            self.stop_epoch += 1
         if phase == "stopped":
-            self._entry_pending = None
+            self.pending = None
+            self._uncertain_since = None
         if "outside" in (previous, phase):
             self.generation += 1
             self._reset()
@@ -120,24 +146,63 @@ class Playback:
         self.decision = "restored_after_restart"
         self.title_evidence = self.decision
 
-    def observe(self, candidate: Viewing | None, now: datetime) -> None:
+    def _uncertain(self, now: datetime, reason: str) -> None:
+        self.reason = reason
+        if self.visible and self._uncertain_since is None:
+            self._uncertain_since = now
+
+    def expire(self, now: datetime) -> bool:
+        """Expire unresolved transitions, never an ordinary pause or stable title."""
+        if self.pending and now - self.pending.since >= UNCERTAINTY_WINDOW:
+            self.pending = None
+            self.decision = "pending_expired"
+        if self._uncertain_since and now - self._uncertain_since >= UNCERTAINTY_WINDOW:
+            self.pending = None
+            self._uncertain_since = None
+            self.suppressed = True
+            self.reason = "input_unknown"
+            self.decision = "hold_expired"
+            return True
+        return False
+
+    def gap(self, now: datetime, decision: str) -> None:
+        """Break comparison across missing data without refreshing a held item."""
+        self.pending = None
+        self._entry_baseline = None
+        self.snapshot = ()
+        self.history_item = None
+        self.bookmark_changed_at = None
+        self.changes = ()
+        self.reordered = False
+        self.empty_baseline_at = None
+        if self.visible:
+            self.identity = "held"
+            self._uncertain(now, "stale")
+        self.decision = decision
+        self.expire(now)
+
+    def observe(
+        self, candidate: Viewing | None, now: datetime, *, started_playing: bool = True
+    ) -> None:
         if self.phase == "outside":
             return
         if self.item:
             self.identity = "held"
         if candidate is None:
-            self._entry_baseline = None
-            self._entry_pending = None
-            if not self.has_history_response:
+            first = not self.has_history_response
+            self.gap(now, "empty_history")
+            if first:
                 self.empty_baseline_at = now
             self.has_history_response = True
-            self.history_item = None
-            self.bookmark_changed_at = None
-            self.changes = ()
-            self.reordered = False
-            self.decision = "empty_history"
+            return
+        if candidate.incomplete or candidate.history_time > now:
+            self.gap(
+                now, "incomplete_history" if candidate.incomplete else "future_history"
+            )
+            self.has_history_response = True
             return
 
+        expired = self.expire(now)
         page = candidate.page or (
             HistoryRow(
                 candidate.content_id, candidate.history_time, candidate.bookmark
@@ -189,66 +254,97 @@ class Playback:
         latest = self.latest or self.empty_baseline_at
         self.latest = max(candidate.history_time, self.latest or candidate.history_time)
         if not previous and self.empty_baseline_at is None:
-            self._compare_entry(current, key, len(page))
-            if self._entry_pending is None or self.phase != "playing":
+            self._compare_entry(current, key, len(page), now)
+            if self.pending is None or self.phase != "playing":
                 return
 
         self.empty_baseline_at = None
-        entry_match = self._entry_pending == key
-        if not entry_match or self.phase == "playing":
-            self._entry_pending = None
         new_entries = {
             entry for entry in added if latest is not None and entry[1] > latest
         }
         progress = _progress(previous, current)
         signals = new_entries | progress
-        if entry_match:
-            signals.add(key)
+        pending = self.pending
+        if pending and not pending.confirmed(current, key):
+            self.pending = pending = None
+            self.decision = "pending_invalidated"
+            if not signals and len(current) == len(page):
+                return
+        if pending:
+            signals.add(pending.key)
         if len({entry[0] for entry in signals}) > 1 or len(current) != len(page):
-            self._entry_pending = None
+            self.pending = None
             self.decision = "conflict"
-            self.reason = "conflict"
+            self._uncertain(now, "conflict")
             return
         if not signals:
-            self.decision = (
-                "historical_change" if self.changes or self.reordered else "unchanged"
+            if not expired:
+                self.decision = (
+                    "historical_change"
+                    if self.changes or self.reordered
+                    else "unchanged"
+                )
+            return
+
+        selected = (
+            key
+            if key in signals
+            else next(iter(signals))
+            if len(signals) == 1
+            else None
+        )
+        matched = (
+            candidate
+            if selected == key
+            else next(
+                (row.viewing for row in page if (row.content_id, row.time) == selected),
+                None,
             )
-            return
-        if self.phase != "playing" or not self.exclusive_profile:
+        )
+        evidence = (
+            pending.evidence
+            if pending and pending.key == selected
+            else "accepted"
+            if selected in new_entries
+            else "bookmark_progress"
+        )
+        if (
+            not started_playing
+            or self.phase != "playing"
+            or not self.exclusive_profile
+            or matched is None
+        ):
             self.decision = "attribution_pending"
-            self.reason = "attribution_pending"
+            self._uncertain(now, "attribution_pending")
+            if (
+                pending is None
+                and selected
+                and matched
+                and self.exclusive_profile
+                and (
+                    self.phase == "ambiguous"
+                    or (not started_playing and self.phase == "playing")
+                )
+                and self.visible
+                and selected[0] != self.visible.content_id
+            ):
+                self.pending = Pending(selected, evidence, now, current[selected])
             return
-        if key in signals:
-            matched = candidate
-        elif not new_entries and len(progress) == 1:
-            matched = next(
-                row.viewing for row in page if (row.content_id, row.time) in progress
-            )
-        else:
-            matched = None
-        if matched is None:
-            self.decision = "attribution_pending"
-            self.reason = "attribution_pending"
-            return
+        self.pending = None
+        self._uncertain_since = None
         self.item = matched
         self.suppressed = False
         self.accepted_at = now
         self.identity = "observed"
         self.reason = "partial_evidence"
-        self.decision = (
-            "accepted_on_entry"
-            if entry_match
-            else "accepted"
-            if new_entries
-            else "bookmark_progress"
-        )
-        self.title_evidence = self.decision
+        self.decision = self.title_evidence = evidence
 
     def _compare_entry(
         self,
         current: Bookmarks,
         key: RowKey,
         row_count: int,
+        now: datetime,
     ) -> None:
         baseline = self._entry_baseline
         self._entry_baseline = None
@@ -272,6 +368,6 @@ class Playback:
             self.decision = "conflict"
             self.reason = "conflict"
             return
-        self._entry_pending = key
+        self.pending = Pending(key, "accepted_on_entry", now, current[key])
         self.decision = "attribution_pending"
         self.reason = "attribution_pending"

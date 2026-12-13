@@ -149,6 +149,8 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             if history and history.history_first_time
             else None,
             "poll_error": coordinator.poll_error,
+            "catalog_status": coordinator.catalog_status if item else None,
+            "candidate_pending": playback.pending is not None,
             "discarded_responses": coordinator.discarded_responses,
             "history_date": item.history_time.isoformat() if item else None,
             "history_bookmark": history.bookmark if history else None,
