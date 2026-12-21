@@ -1,12 +1,13 @@
 """Decide which Apple TV app is really active, without Home Assistant or I/O."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
 OFF_STATES = frozenset({"off", "standby"})
 LOST_STATES = frozenset({"unknown", "unavailable"})
+RESTING_STATES = frozenset({"paused", "idle"})
 
 
 def _text(value: object) -> str | None:
@@ -111,6 +112,13 @@ class Session:
             self._played.add(key)
         elif self.active and (lost or key != self._key(self.active)):
             if self.hold.keep(now):
+                # App and title are held, but nothing plays once the device rests.
+                # A lost connection says nothing, so the last status stays.
+                if (
+                    signal.state in RESTING_STATES
+                    and self.active.state not in RESTING_STATES
+                ):
+                    self.active = replace(self.active, state="paused")
                 return
         self.hold.clear()
         self.active = signal if playing or (key in self._played and not lost) else None

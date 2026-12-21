@@ -63,7 +63,8 @@ async def test_false_exits_keep_title_session_and_history(
 
     tv, netflix = await report(hass, "paused", OLD)
     assert tv.attributes["app_id"] == APP["app_id"]
-    assert tv.state == netflix.state == "playing"
+    # Only the new entity follows the resting device; Netflix keeps its status.
+    assert (tv.state, netflix.state) == ("paused", "playing")
     assert tv.attributes["held"] and tv.attributes["held_until"]
     assert tv.attributes["media_title"] == "Film 2"
     assert tv.attributes["media_kind"] == "movie"
@@ -110,7 +111,10 @@ async def test_missing_app_for_140_seconds(hass, active, netflix_http, freezer, 
     queue, _ = netflix_http
     await titled(hass, active, queue)
     tv, netflix = await report(hass, state)
-    assert tv.state == netflix.state == "playing"
+    assert tv.state == ("paused" if state == "idle" else "playing")
+    assert tv.attributes["held"]
+    assert tv.attributes["media_title"] == "Film 2"
+    assert netflix.state == "playing"
     assert netflix.attributes["reference_app"] == "netflix"
     assert netflix.attributes["reference_state"] == (
         "playing" if state == "idle" else state
@@ -120,6 +124,22 @@ async def test_missing_app_for_140_seconds(hass, active, netflix_http, freezer, 
     _, netflix = await report(hass, "playing", APP)
     assert netflix.attributes["media_title"] == "Film 3"
     assert not queue
+
+
+@pytest.mark.parametrize("before", ["paused", "idle"])
+async def test_resting_status_is_not_changed_by_a_hold(
+    hass, active, netflix_http, before
+):
+    await report(hass, "off")
+    await report(hass, "playing", OLD)
+    await report(hass, before, OLD)
+    other = {"app_id": "test.other", "app_name": "Andere"}
+    for state in ("paused", "idle", "unknown"):
+        tv, _ = await report(hass, state, other)
+        assert tv.attributes["held"]
+        assert tv.state == before
+        assert tv.attributes["app_name"] == "Disney+"
+        assert tv.attributes["media_title"] == "Alt"
 
 
 async def test_false_exit_before_netflix_ever_played(
