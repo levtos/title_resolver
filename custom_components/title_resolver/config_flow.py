@@ -13,7 +13,10 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.aiohttp_client import (
+    async_create_clientsession,
+    async_get_clientsession,
+)
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -29,11 +32,15 @@ from homeassistant.helpers.selector import (
 from .const import (
     CONF_COOKIE,
     CONF_EXCLUSIVE_PROFILE,
+    CONF_HOLD,
     CONF_MENU_POLL,
     CONF_PLAYING_POLL,
     CONF_PROFILE,
     CONF_PROFILE_ID,
     CONF_REFERENCE_ENTITY,
+    CONF_REMOVE_TMDB_TOKEN,
+    CONF_TMDB_TOKEN,
+    DEFAULT_HOLD,
     DEFAULT_MENU_POLL,
     DEFAULT_PLAYING_POLL,
     DOMAIN,
@@ -48,6 +55,7 @@ from .netflix import (
     Profile,
     normalize_cookie,
 )
+from .tmdb import ATTRIBUTION, TOKEN, TmdbAuthError, TmdbClient, TmdbError
 
 
 class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
@@ -167,7 +175,19 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
 
 
 class ReferenceOptions(OptionsFlowWithReload):
-    """Choose the optional local playback reference."""
+    """Choose the playback reference, the hold time and the TMDB access."""
+
+    async def _token_error(self, token: str) -> str | None:
+        """Reject only a token that is wrong, not one TMDB cannot check now."""
+        if not TOKEN.fullmatch(token):
+            return "invalid_tmdb_token"
+        try:
+            await TmdbClient(async_get_clientsession(self.hass), token).check()
+        except TmdbAuthError:
+            return "invalid_tmdb_token"
+        except TmdbError:
+            pass
+        return None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -177,9 +197,21 @@ class ReferenceOptions(OptionsFlowWithReload):
         if user_input is not None:
             reference = user_input.get(CONF_REFERENCE_ENTITY)
             registered = registry.async_get(reference) if reference else None
-            if not registered or registered.platform != DOMAIN:
-                return self.async_create_entry(title="", data=user_input)
-            errors[CONF_REFERENCE_ENTITY] = "self_reference"
+            if registered and registered.platform == DOMAIN:
+                errors[CONF_REFERENCE_ENTITY] = "self_reference"
+            data = dict(user_input)
+            remove = data.pop(CONF_REMOVE_TMDB_TOKEN, False)
+            token = data.pop(CONF_TMDB_TOKEN, "").strip()
+            if remove:
+                token = ""
+            elif not token:
+                token = self.config_entry.options.get(CONF_TMDB_TOKEN, "")
+            elif not errors and (error := await self._token_error(token)):
+                errors[CONF_TMDB_TOKEN] = error
+            if not errors:
+                if token:
+                    data[CONF_TMDB_TOKEN] = token
+                return self.async_create_entry(title="", data=data)
         selector = EntitySelector(
             EntitySelectorConfig(
                 domain="media_player",
@@ -207,12 +239,34 @@ class ReferenceOptions(OptionsFlowWithReload):
                             min=5, max=300, step=1, mode=NumberSelectorMode.BOX
                         )
                     ),
+                    vol.Optional(CONF_HOLD): NumberSelector(
+                        NumberSelectorConfig(
+                            min=60, max=600, step=1, mode=NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Optional(CONF_TMDB_TOKEN): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                    vol.Optional(
+                        CONF_REMOVE_TMDB_TOKEN, default=False
+                    ): BooleanSelector(),
                 }
             ),
             {
+                CONF_HOLD: DEFAULT_HOLD,
                 CONF_MENU_POLL: DEFAULT_MENU_POLL,
                 CONF_PLAYING_POLL: DEFAULT_PLAYING_POLL,
-                **self.config_entry.options,
+                **{
+                    key: value
+                    # The stored token must never travel back to the browser.
+                    for key, value in self.config_entry.options.items()
+                    if key != CONF_TMDB_TOKEN
+                },
             },
         )
-        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"tmdb_notice": ATTRIBUTION},
+        )

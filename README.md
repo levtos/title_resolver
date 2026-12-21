@@ -1,6 +1,11 @@
 # Title Resolver
 
-Home-Assistant-Custom-Integration für Netflix-Titelmetadaten. Nach einmaliger Einrichtung ruft Home Assistant den Titelverlauf des gewählten Profils direkt ab. Das Ergebnis erscheint in `media_player.title_resolver_netflix`.
+Home-Assistant-Custom-Integration, die das rohe Apple TV bereinigt und eine eindeutige Quelle für App, Status, Titel, Folge und Medienart liefert. Netflix-Titel kommen aus dem Titelverlauf des gewählten Profils.
+
+| Entität | Inhalt |
+|---|---|
+| `media_player.title_resolver_apple_tv` | alle Apple-TV-Apps, bereinigt |
+| `media_player.title_resolver_netflix` | Netflix mit ausführlicher Diagnose |
 
 ## Installation
 
@@ -21,6 +26,31 @@ Netflix blockiert seine Anmeldeseite im iFrame. Die Anmeldung findet deshalb in 
 
 Die Cookie-Werte sind Zugangsdaten. Die Integration filtert den eingefügten Header auf `NetflixId`, `SecureNetflixId` und, wenn vorhanden, `nfvdid`. Home Assistant speichert sie im lokalen Integrationseintrag. Die HA-Konfigurationsdaten und Backups enthalten sie daher im Klartext, sofern das jeweilige Backup nicht verschlüsselt ist. Der Client sendet sie ausschließlich per HTTPS an `www.netflix.com` und folgt keinen Weiterleitungen auf andere Hosts. Teile den Cookie-Header weder in GitHub-Issues noch in Chats oder Logs.
 
+## Bereinigtes Apple TV
+
+Das Apple TV meldet zeitweise eine alte pausierte App, obwohl eine andere läuft. Der Resolver wechselt sofort, wenn eine andere App wirklich spielt oder das Gerät aus ist. Sonst hält er die bisherige App bis zu 180 Sekunden. Während dieser Zeit ist `held` wahr. Die Haltezeit ist unter **Konfigurieren** einstellbar. [Regeln im Detail](docs/reliability.md#haltezeit)
+
+| Attribut | Bedeutung |
+|---|---|
+| `media_title` | Folge, Film, Lied oder Video. Meldet die App nur die Serie, steht hier die Serie. |
+| `media_series_title`, `media_season`, `media_episode` | nur wenn belegt |
+| `media_artist`, `media_channel` | Kanal, Sendung oder Interpret, bei Live-TV der Sender |
+| `media_kind` | `movie`, `tvshow`, `music`, `other` oder `unknown` |
+| `media_kind_source` | `app`, `netflix` oder `tmdb` |
+| `media_kind_reason` | Grund, zum Beispiel `episode_pattern`, `ambiguous` oder `too_short` |
+| `held`, `held_since`, `held_until` | Haltezeit |
+| `title_source`, `title_quality`, `observed_at` | Herkunft, Qualität und Zeitpunkt des Titels |
+
+### Medienart über TMDB
+
+Manche Apps melden nicht, ob ein Film oder eine Serie läuft. Mit einem [API-Lesezugriffstoken von TMDB](https://www.themoviedb.org/settings/api) schlägt der Resolver das nach. Trage es unter **Konfigurieren** ein. Dafür sendet er den Titel an TMDB, einmal je Titel. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Ohne Token oder bei einem Ausfall bleibt nur die Medienart unbekannt.
+
+Home Assistant speichert das Token wie den Netflix-Cookie im Klartext in seinen Konfigurationsdaten. Es erscheint weder in Attributen noch in Logs.
+
+<a href="https://www.themoviedb.org"><img src="https://upload.wikimedia.org/wikipedia/commons/8/89/Tmdb.new.logo.svg" alt="TMDB" width="120"></a>
+
+This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+
 ## Zuverlässigkeit ab 0.5.0
 
 Erscheint die nächste Folge während einer uneindeutigen Unterbrechung, hält der Resolver den bisherigen Titel und kann die neue Folge vormerken. Ein bei `playing` gestarteter Abruf muss den Eintrag eindeutig bestätigen. Das funktioniert auch bei unverändertem Verlauf nach der Unterbrechung. Ohne eindeutige Profildaten bleiben Wiederholungen und manche automatischen Wechsel unerkennbar. Es gibt keine eigene Werbeerkennung.
@@ -31,13 +61,13 @@ Die Vormerkung und die Anzeige bei einem ungeklärten Wechsel sind auf zehn Minu
 
 Wähle unter **Einstellungen → Geräte & Dienste → Title Resolver → Konfigurieren** die optionale Media-Player-Referenz. Für die beschriebene Installation ist das `media_player.living_appletv`. Ein exklusiv auf dieser Referenz genutztes Netflix-Profil kann ausdrücklich für eine vorläufige Titelzuordnung freigegeben werden. Für geteilte Profile bleibt die Live-Titelzuordnung aus.
 
-Die native Apple-TV-Integration liefert bei verfügbarer App-Erkennung `app_id` und `app_name`. Title Resolver erkennt Netflix an der App-ID und nutzt den App-Namen, wenn die ID fehlt. Der lokale Wiedergabestatus bestimmt das Abrufintervall. Fehlende App-Informationen führen zu leeren Medienattributen. [Apple-TV-Implementierung in Home Assistant](https://github.com/home-assistant/core/blob/dev/homeassistant/components/apple_tv/media_player.py)
+Die native Apple-TV-Integration liefert bei verfügbarer App-Erkennung `app_id` und `app_name`. Title Resolver erkennt Netflix an der App-ID und nutzt den App-Namen, wenn die ID fehlt. Der lokale Wiedergabestatus bestimmt das Abrufintervall. Fehlen App-Informationen länger als die Haltezeit, sind die Medienattribute leer. [Apple-TV-Implementierung in Home Assistant](https://github.com/home-assistant/core/blob/dev/homeassistant/components/apple_tv/media_player.py)
 
 Beim Öffnen von Netflix ruft Home Assistant den Titelverlauf ab. Das Menü-Intervall beträgt standardmäßig 10 Sekunden, bei aktiver Wiedergabe sind es 5 Sekunden. Beide Werte sind unter **Konfigurieren** bis 300 Sekunden einstellbar. Beim Starten und Fortsetzen wird sofort abgefragt, sofern kein Abruf läuft und keine Sperrfrist besteht. Im Menü kann auch `homeassistant.update_entity` einen Abruf anstoßen. In einer Pause ruhen die regelmäßigen Abfragen nach der ersten beantworteten History-Anfrage. Fehlt diese, ist ein erster Abruf mit Fehlerwiederholung möglich. Außerhalb von Netflix gibt es keine Verlaufsabfragen. Abruffehler führen zu wachsendem Backoff. HTTP 429 führt zu einer Pause gemäß `Retry-After` (Sekunden oder HTTP-Datum, mindestens 120 Sekunden, bei ungültiger Angabe 300 Sekunden). Diese Sperren gelten auch für manuelle Abrufe.
 
 Der Web-Endpunkt hat keine dokumentierte öffentliche Abrufquote. Die Standardintervalle entsprechen bei kurzen Antworten bis zu ungefähr zwölf Verlaufsabfragen pro Minute bei Wiedergabe bzw. sechs im Menü, zusätzlich zu einzelnen Startabfragen. Ein längeres Intervall reduziert diese Last. Netflix schränkt automatisierten Zugriff ohne ausdrückliche Erlaubnis ein. Die Intervalle sind keine Aussage zur Zulässigkeit oder zu garantierten Antwortzeiten. [Netflix-Nutzungsbedingungen, Abschnitt 1.8](https://help.netflix.com/de/legal/termsofuse)
 
-Der erste erfolgreiche History-Abruf setzt die Vergleichsbaseline. Bei lokalem `playing` kann ein neuer, eindeutiger Profileintrag danach einen vorläufigen Titel liefern, sofern das Profil exklusiv auf dem Referenzgerät genutzt wird. `attribution: exclusive_profile_correlation` kennzeichnet diese Annahme. Der Resolver bestätigt damit keine gerätegebundene Netflix-Wiedergabe. Bei Pause, Pufferung und uneindeutigem Browsing bleibt eine bereits beobachtete Identität erhalten. Ein explizites Stoppsignal blendet sie bis zur nächsten geeigneten Beobachtung aus. App-Austritt, Ausschalten, Referenzverlust und Neustart erzwingen eine neue Baseline.
+Der erste erfolgreiche History-Abruf setzt die Vergleichsbaseline. Bei lokalem `playing` kann ein neuer, eindeutiger Profileintrag danach einen vorläufigen Titel liefern, sofern das Profil exklusiv auf dem Referenzgerät genutzt wird. `attribution: exclusive_profile_correlation` kennzeichnet diese Annahme. Der Resolver bestätigt damit keine gerätegebundene Netflix-Wiedergabe. Bei Pause, Pufferung und uneindeutigem Browsing bleibt eine bereits beobachtete Identität erhalten. Ein explizites Stoppsignal blendet sie bis zur nächsten geeigneten Beobachtung aus. Ein echter App-Austritt, Ausschalten, ein Referenzverlust über die Haltezeit hinaus und ein Neustart erzwingen eine neue Baseline.
 
 Beim Fortsetzen einer früher begonnenen Folge kann auch ein steigender Bookmark-Wert in derselben Verlaufszeile (`bookmark_progress`) eine vorläufige Zuordnung auslösen. Dazu muss Home Assistant zwei verwertbare Werte innerhalb derselben App-Sitzung beobachten. Die Folge kann weiter unten auf der ersten Verlaufsseite stehen. Mehrdeutige Titeländerungen, unveränderte Bookmarks und fehlende Werte führen zu keiner neuen Titelzuordnung.
 

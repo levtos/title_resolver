@@ -9,6 +9,7 @@ from math import ceil
 from aiohttp import DummyCookieJar
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import (
+    CALLBACK_TYPE,
     Event,
     EventStateChangedData,
     HassJob,
@@ -18,18 +19,25 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_point_in_utc_time,
+    async_track_state_change_event,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .apple_tv import AppleTV
 from .const import (
     CONF_COOKIE,
     CONF_EXCLUSIVE_PROFILE,
+    CONF_HOLD,
     CONF_MENU_POLL,
     CONF_PLAYING_POLL,
     CONF_PROFILE_ID,
     CONF_REFERENCE_ENTITY,
+    CONF_TMDB_TOKEN,
+    DEFAULT_HOLD,
     DEFAULT_MENU_POLL,
     DEFAULT_PLAYING_POLL,
     DOMAIN,
@@ -44,6 +52,8 @@ from .netflix import (
     Viewing,
 )
 from .playback import Playback, context
+from .session import LOST_STATES, OFF_STATES, Hold, Signal
+from .tmdb import KindLookup
 
 _LOGGER = logging.getLogger(__name__)
 RESTART_RECOVERY_WINDOW = timedelta(minutes=5)
@@ -104,6 +114,15 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self.data = Observation(None)
         self.reference_state = "unknown"
         self.reference_app = "unknown"
+        # The last state reported by Netflix itself survives a hold.
+        self.netflix_state = "unknown"
+        hold = timedelta(seconds=int(entry.options.get(CONF_HOLD, DEFAULT_HOLD)))
+        self._hold = Hold(hold)
+        self._hold_timer: CALLBACK_TYPE | None = None
+        self.kinds = KindLookup(
+            hass, entry, entry.options.get(CONF_TMDB_TOKEN), self._kind_changed
+        )
+        self.apple_tv = AppleTV(self, hold)
         self.poll_error: str | None = None
         self.discarded_responses = 0
         self._timer: asyncio.TimerHandle | None = None
@@ -135,6 +154,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._entry.async_on_unload(self.async_stop)
         if not self.reference:
             return
+        await self.kinds.async_load()
         if self.playback.exclusive_profile:
             try:
                 saved = await self._restart_store.async_load()
@@ -231,6 +251,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._closed = True
         self.playback.generation += 1
         self._cancel_timer()
+        self._cancel_hold_timer()
+        self.kinds.async_stop()
         for task in (self._poll, self._catalog):
             if task:
                 task.cancel()
@@ -239,11 +261,57 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     def _reference_changed(self, event: Event[EventStateChangedData]) -> None:
         self._update_context(event.data["new_state"])
 
+    @property
+    def holding(self) -> bool:
+        """Whether Netflix is only kept across a possible false exit."""
+        return self._hold.since is not None
+
+    @callback
+    def _kind_changed(self) -> None:
+        if not self._closed:
+            self.apple_tv.changed()
+            self.async_update_listeners()
+
+    @callback
+    def _cancel_hold_timer(self) -> None:
+        if self._hold_timer:
+            self._hold_timer()
+            self._hold_timer = None
+
+    @callback
+    def _hold_expired(self, _now: datetime) -> None:
+        self._hold_timer = None
+        self._update_context(self.hass.states.get(self.reference))
+
     @callback
     def _update_context(self, state: State | None) -> None:
+        """Apply the raw state to the device session first, then to Netflix."""
+        if self._closed:
+            return
         # A cached HA state cannot start a session or authorize a history delta.
         if not _live_reference(state):
             state = None
+        now = dt_util.utcnow()
+        signal = Signal.read(state.state, state.attributes) if state else Signal()
+        self.apple_tv.feed(signal, now)
+        updated = self._update_netflix(state, signal, now)
+        self._cancel_hold_timer()
+        deadlines = [
+            hold.until
+            for hold in (self._hold, self.apple_tv.session.hold)
+            if hold.until
+        ]
+        if deadlines:
+            self._hold_timer = async_track_point_in_utc_time(
+                self.hass, self._hold_expired, min(deadlines)
+            )
+        if self.apple_tv.changed() or updated:
+            self.async_update_listeners()
+
+    def _update_netflix(
+        self, state: State | None, signal: Signal, now: datetime
+    ) -> bool:
+        """Follow Netflix from its first report, even before it is playing."""
         local_state = state.state if state else "unknown"
         attributes = state.attributes if state else {}
         selected = context(
@@ -261,6 +329,28 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
                 if state.attributes.get("app_id") or state.attributes.get("app_name")
                 else "unknown"
             )
+        if (
+            selected == "outside"
+            and self.playback.phase != "outside"
+            and local_state not in OFF_STATES
+            and not signal.switches_app
+        ):
+            entered = not self.holding
+            if self._hold.keep(now):
+                # Keep the history baseline too: a row that appears meanwhile must
+                # still count as new after the return.
+                shown = local_state if local_state in LOST_STATES else None
+                before = self.reference_state
+                self.reference_state = shown or self.netflix_state
+                if entered:
+                    self.playback.hold()
+                    self._cancel_timer()
+                return entered or before != self.reference_state
+        resumed = self.holding and selected != "outside"
+        # A real exit happened when Netflix was last seen, not when the hold ended.
+        exit_at = self._hold.since or now
+        self._hold.clear()
+        self.netflix_state = local_state
         state_changed = (local_state, app) != (self.reference_state, self.reference_app)
         if (
             app in {"other", "inactive"}
@@ -271,22 +361,22 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self.reference_state = local_state
         self.reference_app = app
         changed = self.playback.change(
-            selected, app_exit_at=dt_util.utcnow() if app == "other" else None
+            selected, app_exit_at=exit_at if app == "other" else None
         )
         if (
             changed
             and selected != "outside"
             and self.playback.session_started_at is None
         ):
-            self.playback.session_started_at = dt_util.utcnow()
+            self.playback.session_started_at = now
         if changed and selected in {"outside", "stopped"}:
             self.catalog_status = None
         if changed or state_changed:
-            self.playback.expire(dt_util.utcnow())
+            self.playback.expire(now)
             self.data = self._observation()
-            self.async_update_listeners()
-        if changed:
+        if changed or resumed:
             self._schedule(0)
+        return changed or state_changed or resumed
 
     def _observation(self, last_success: datetime | None = None) -> Observation:
         item = self.playback.visible if not self._auth_failed else None
@@ -295,6 +385,13 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self.playback.accepted_at if item else None,
             last_success or self.data.last_success,
         )
+
+    @property
+    def title_quality(self) -> str:
+        """Describe the visible Netflix title for both entities."""
+        if not self.data.item:
+            return "unknown"
+        return "stale" if self.poll_error else self.playback.reason
 
     @property
     def poll_interval(self) -> int | None:
@@ -320,7 +417,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._timer = None
 
     def _should_poll(self) -> bool:
-        return not (self._closed or self._auth_failed) and (
+        return not (self._closed or self._auth_failed or self.holding) and (
             self.playback.phase in {"playing", "ambiguous", "stopped"}
             or self.playback.phase == "paused"
             and not self.playback.has_history_response
@@ -382,7 +479,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             if self._closed:
                 return self.data
             self._update_context(self.hass.states.get(self.reference))
-            if boundary != self._boundary:
+            if boundary != self._boundary or self.holding:
                 self.discarded_responses += 1
                 self.async_update_listeners()
                 return self.data
@@ -415,14 +512,21 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         # HA may have written the new state before delivering the queued callback.
         self._update_context(self.hass.states.get(self.reference))
         now = dt_util.utcnow()
-        if boundary != self._boundary:
+        if boundary != self._boundary or (
+            self.holding and self.playback.has_history_response
+        ):
             self.discarded_responses += 1
             self.async_update_listeners()
             return self.data
         self._failures = 0
         self.poll_error = None
+        if self.holding:
+            # Without a baseline, the first row after the return could not be told
+            # apart from an old one. This response can still not confirm a title.
+            started_playing = False
         self.playback.observe(item, now, started_playing=started_playing)
-        self._recheck_restart_candidate(self.playback.history_item, now)
+        if not self.holding:
+            self._recheck_restart_candidate(self.playback.history_item, now)
         visible = self.playback.visible
         if visible is not self.data.item:
             self.catalog_status = None
@@ -460,6 +564,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             or self._closed
             or self.poll_error
             or self._catalog is not None
+            or self.holding
             or self.playback.phase != "playing"
             or (self.playback.identity == "held" and self.catalog_status is not None)
             or self.playback.reason not in {"partial_evidence", "input_restored"}

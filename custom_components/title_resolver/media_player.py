@@ -1,4 +1,4 @@
-"""Read-only projection of local playback and correlated Netflix metadata."""
+"""Read-only projections of the cleaned Apple TV and its Netflix metadata."""
 
 from typing import Any
 
@@ -14,10 +14,12 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.loader import async_get_integration
 
 from . import TitleResolverEntry
-from .const import CONF_PROFILE, DOMAIN, NETFLIX
+from .apple_tv import View
+from .const import APPLE_TV, CONF_PROFILE, DOMAIN, NETFLIX
 from .coordinator import NetflixCoordinator
 from .netflix import Viewing
 from .playback import reference_playback_state
+from .tmdb import ATTRIBUTION
 
 
 async def async_setup_entry(
@@ -26,7 +28,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     integration = await async_get_integration(hass, DOMAIN)
-    async_add_entities([NetflixPlayer(entry, str(integration.version))])
+    version = str(integration.version)
+    async_add_entities([NetflixPlayer(entry, version), AppleTVPlayer(entry, version)])
 
 
 class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
@@ -65,7 +68,7 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
     @property
     def _playback_state(self) -> str:
         return reference_playback_state(
-            self.coordinator.reference_app, self.coordinator.reference_state
+            self.coordinator.reference_app, self.coordinator.netflix_state
         )
 
     @property
@@ -111,13 +114,7 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         bookmark_changed = playback.bookmark_changed_at
         playback_state = self._playback_state
         started = playback.session_started_at
-        quality = (
-            "unknown"
-            if not item
-            else "stale"
-            if coordinator.poll_error
-            else playback.reason
-        )
+        quality = coordinator.title_quality
         return {
             "provider": NETFLIX,
             "resolver_version": self._version,
@@ -168,4 +165,107 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             "netflix_url": f"https://www.netflix.com/watch/{item.content_id}"
             if item
             else None,
+        }
+
+
+class AppleTVPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
+    """Publish the one app that is really active, cleaned by its app rule."""
+
+    _attr_name = "Title Resolver Apple TV"
+    _attr_has_entity_name = True
+    _attr_suggested_object_id = "title_resolver_apple_tv"
+    _attr_unique_id = APPLE_TV
+    _attr_icon = "mdi:apple"
+    _attr_supported_features = MediaPlayerEntityFeature(0)
+
+    def __init__(self, entry: TitleResolverEntry, version: str) -> None:
+        super().__init__(entry.runtime_data)
+        self._version = version
+
+    async def async_update(self) -> None:
+        """Follow the reference player; there is nothing to poll."""
+
+    @property
+    def available(self) -> bool:
+        """Stay independent of the Netflix login."""
+        return bool(self.coordinator.reference)
+
+    @property
+    def _view(self) -> View:
+        return self.coordinator.apple_tv.view
+
+    @property
+    def state(self) -> MediaPlayerState | None:
+        if (state := self._view.state) is None:
+            return None
+        try:
+            return MediaPlayerState(state)
+        except ValueError:
+            return MediaPlayerState.IDLE
+
+    @property
+    def app_id(self) -> str | None:
+        return self._view.app_id
+
+    @property
+    def app_name(self) -> str | None:
+        return self._view.app_name
+
+    @property
+    def media_title(self) -> str | None:
+        return self._view.media.title
+
+    @property
+    def media_series_title(self) -> str | None:
+        return self._view.media.series
+
+    @property
+    def media_season(self) -> int | None:
+        return self._view.media.season
+
+    @property
+    def media_episode(self) -> int | None:
+        return self._view.media.episode
+
+    @property
+    def media_artist(self) -> str | None:
+        return self._view.media.artist
+
+    @property
+    def media_channel(self) -> str | None:
+        return self._view.media.channel
+
+    @property
+    def media_content_id(self) -> str | None:
+        return self._view.content_id
+
+    @property
+    def media_duration(self) -> float | None:
+        return self._view.duration
+
+    @property
+    def media_content_type(self) -> MediaType | None:
+        """Use Home Assistant's own types only; media_kind has all five values."""
+        kind = self._view.kind
+        return MediaType(kind) if kind in {"movie", "tvshow", "music"} else None
+
+    @property
+    def attribution(self) -> str | None:
+        return ATTRIBUTION if self._view.kind_source == "tmdb" else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        view = self._view
+        return {
+            "media_kind": view.kind,
+            "media_kind_source": view.kind_source,
+            "media_kind_reason": view.kind_reason,
+            "held": view.held_since is not None,
+            "held_since": view.held_since.isoformat() if view.held_since else None,
+            "held_until": view.held_until.isoformat() if view.held_until else None,
+            "title_source": view.title_source,
+            "title_quality": view.title_quality,
+            "observed_at": view.observed_at.isoformat() if view.observed_at else None,
+            "reference_entity": self.coordinator.reference,
+            "resolver_version": self._version,
         }

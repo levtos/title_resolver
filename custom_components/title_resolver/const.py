@@ -2,6 +2,7 @@
 
 DOMAIN = "title_resolver"
 NETFLIX = "netflix"
+APPLE_TV = "apple_tv"
 CONF_COOKIE = "netflix_cookie"
 CONF_PROFILE = "profile"
 CONF_PROFILE_ID = "profile_id"
@@ -9,5 +10,9 @@ CONF_REFERENCE_ENTITY = "reference_entity"
 CONF_EXCLUSIVE_PROFILE = "exclusive_profile"
 CONF_MENU_POLL = "menu_poll_seconds"
 CONF_PLAYING_POLL = "playing_poll_seconds"
+CONF_HOLD = "hold_seconds"
+CONF_TMDB_TOKEN = "tmdb_token"
+CONF_REMOVE_TMDB_TOKEN = "remove_tmdb_token"
 DEFAULT_MENU_POLL = 10
 DEFAULT_PLAYING_POLL = 5
+DEFAULT_HOLD = 180

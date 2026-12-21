@@ -3,17 +3,21 @@
     "step": {
       "init": {
         "title": "Configure playback reference",
-        "description": "Choose a media player that reports the local Netflix playback state. Current titles are withheld without a reference.",
+        "description": "Choose the media player entity of your Apple TV. Without a reference, no current titles are shown.\n\nWith an API Read Access Token from [TMDB](https://www.themoviedb.org/settings/api), the resolver also tells films and series apart for apps that do not report it. It sends their titles to TMDB for this. Titles from AirPlay, Photos and stashyTV are never sent. The token is stored in plain text in the Home Assistant configuration.\n\n{tmdb_notice}",
         "data": {
           "reference_entity": "Media player reference",
           "exclusive_profile": "Profile is only used on the selected reference (enables provisional title attribution)",
           "menu_poll_seconds": "Netflix menu poll interval (seconds)",
-          "playing_poll_seconds": "Playback poll interval (seconds)"
+          "playing_poll_seconds": "Playback poll interval (seconds)",
+          "hold_seconds": "Hold time after an apparent app change (seconds)",
+          "tmdb_token": "TMDB API Read Access Token (leave empty to keep the current one)",
+          "remove_tmdb_token": "Remove the stored TMDB token"
         }
       }
     },
     "error": {
-      "self_reference": "Choose a media player from another integration."
+      "self_reference": "Choose a media player from another integration.",
+      "invalid_tmdb_token": "TMDB rejected the token. Use the API Read Access Token, not the short API key."
     }
   },
   "config": {

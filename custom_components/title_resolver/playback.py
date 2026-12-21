@@ -136,6 +136,11 @@ class Playback:
                 self.suppressed = True
         return True
 
+    def hold(self) -> None:
+        """Freeze the session while the device briefly reports something else."""
+        if self.item:
+            self.identity = "held"
+
     @property
     def visible(self) -> Viewing | None:
         return self.item if not self.suppressed else None
@@ -334,7 +339,6 @@ class Playback:
                     self.phase == "ambiguous"
                     or (not started_playing and self.phase == "playing")
                 )
-                and self.visible
             ):
                 self.pending = Pending(selected, evidence, now, current[selected])
             return

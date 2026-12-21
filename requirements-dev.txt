@@ -1,2 +1,4 @@
+# Home Assistant 2026.10.4 pins this version; 10.0.0 breaks its test fixtures.
+habluetooth==7.1.2
 pytest-homeassistant-custom-component==0.13.375
 ruff==0.17.6
