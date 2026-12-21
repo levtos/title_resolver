@@ -12,7 +12,8 @@ pyatv meldet die App, die zuletzt etwas abgespielt hat, und nicht die sichtbare 
 - In der Haltezeit ruhen Verlaufs- und Katalogabrufe. Sitzung, Titel, Verlaufsseite und Vormerkung bleiben unverändert. Nach der Rückkehr wird sofort abgerufen und mit der Seite von vor dem Sprung verglichen. Ein Eintrag mit früherer Zeit als der Sprung zählt damit als neu.
 - Trifft eine Antwort oder ein Fehler erst in der Haltezeit ein, wird sie verworfen. Ausnahme ist die erste Antwort einer Sitzung. Sie wird als Vergleichsbasis gebraucht, kann aber keinen Titel bestätigen. Eine Sperre nach HTTP 429 gilt immer.
 - Nach Ablauf gilt als Austrittszeit der Beginn der Haltezeit.
-- Die Netflix-Entität behält in der Haltezeit `reference_app`, `reference_state` und `playback_state`. `title_identity` ist `held`. Bei verlorener Referenz zeigt `reference_state` weiterhin `unknown` oder `unavailable`.
+- Die neue Entität hält App und Titel, den Status seit 0.6.1 nur eingeschränkt. Meldet das Gerät `paused` oder `idle`, wird aus `playing` sofort `paused`. Bei `unknown` und `unavailable` bleibt der letzte Status, ebenso ein vorheriges `paused` oder `idle`.
+- Die Netflix-Entität behält in der Haltezeit ihren Status sowie `reference_app`, `reference_state` und `playback_state`. `title_identity` ist `held`. Bei verlorener Referenz zeigt `reference_state` weiterhin `unknown` oder `unavailable`.
 - Nach einem Neustart von Home Assistant ist nicht bekannt, was vorher gespielt hat. Eine pausierte App erscheint in der neuen Entität erst nach dem Fortsetzen.
 
 ## Medienart

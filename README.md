@@ -28,7 +28,7 @@ Die Cookie-Werte sind Zugangsdaten. Die Integration filtert den eingefügten Hea
 
 ## Bereinigtes Apple TV
 
-Das Apple TV meldet zeitweise eine alte pausierte App, obwohl eine andere läuft. Der Resolver wechselt sofort, wenn eine andere App wirklich spielt oder das Gerät aus ist. Sonst hält er die bisherige App bis zu 180 Sekunden. Während dieser Zeit ist `held` wahr. Die Haltezeit ist unter **Konfigurieren** einstellbar. [Regeln im Detail](docs/reliability.md#haltezeit)
+Das Apple TV meldet zeitweise eine alte pausierte App, obwohl eine andere läuft. Der Resolver wechselt sofort, wenn eine andere App wirklich spielt oder das Gerät aus ist. Sonst hält er App und Titel bis zu 180 Sekunden. Während dieser Zeit ist `held` wahr. Meldet das Gerät dabei `paused` oder `idle`, wird aus `playing` sofort `paused`. Bei verlorener Verbindung bleibt der letzte Status. Die Haltezeit ist unter **Konfigurieren** einstellbar. [Regeln im Detail](docs/reliability.md#haltezeit)
 
 | Attribut | Bedeutung |
 |---|---|

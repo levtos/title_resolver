@@ -52,7 +52,9 @@ def test_old_paused_session_is_not_active_after_power_on(device):
 def test_hold_until_deadline(device, foreign):
     device.report(app("A"))
     assert device.report(foreign, 5) == ("A", True)
-    assert device.session.active.state == "playing"
+    assert device.session.active.state == (
+        "paused" if foreign.state in ("paused", "idle") else "playing"
+    )
     assert device.report(foreign, 140) == ("A", True)
     assert device.report(app("A", "idle")) == ("A", False)
     # The next absence gets its own full time.
@@ -60,6 +62,28 @@ def test_hold_until_deadline(device, foreign):
     assert device.report(foreign, 179) == ("A", True)
     name, held = device.report(foreign, 1)
     assert not held and name in (None, "") and name != "A"
+
+
+@pytest.mark.parametrize("before", ["paused", "idle"])
+@pytest.mark.parametrize("foreign", ["paused", "idle", "unknown", "unavailable"])
+def test_resting_status_stays_during_hold(device, before, foreign):
+    device.report(app("A"))
+    device.report(app("A", before), 1)
+    assert device.report(Signal(foreign), 1) == ("A", True)
+    assert device.session.active.state == before
+
+
+def test_lost_connection_keeps_the_last_status_within_one_hold(device):
+    device.report(app("A"))
+    for state, expected in (
+        ("unknown", "playing"),
+        ("paused", "paused"),
+        ("unavailable", "paused"),
+    ):
+        assert device.report(Signal(state), 10) == ("A", True)
+        assert device.session.active.state == expected
+    device.report(app("A"), 1)
+    assert device.session.active.state == "playing"
 
 
 def test_changing_foreign_reports_do_not_extend_the_hold(device):

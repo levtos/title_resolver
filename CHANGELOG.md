@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.6.1
+
+- Verlässt du eine App direkt aus der Wiedergabe, zeigt `media_player.title_resolver_apple_tv` jetzt sofort `paused` statt bis zu 180 Sekunden `playing`. App und Titel bleiben wie bisher gehalten.
+- Bei verlorener Verbindung bleibt der letzte Status. War die App vorher schon pausiert oder untätig, ändert sich nichts.
+- `media_player.title_resolver_netflix`, der Verlaufsvergleich und die Haltedauer sind unverändert.
+
 ## 0.6.0
 
 - Neue Entität `media_player.title_resolver_apple_tv` für alle Apple-TV-Apps. Sie zeigt eine eindeutige App mit Status, Titel, Serie, Folge und Medienart. `media_player.title_resolver_netflix` bleibt mit allen Attributen bestehen, die Einrichtung läuft ohne Neuanlage weiter.
