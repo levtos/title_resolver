@@ -118,7 +118,7 @@ async def test_setup_observation_manual_update_and_reload(hass, netflix_http):
     assert calls[1][2]["params"]["method"] == "call"
     state = hass.states.get(ENTITY)
     assert state.state == "unknown"
-    assert state.attributes["resolver_version"] == "0.5.0"
+    assert state.attributes["resolver_version"] == "0.6.0"
     assert state.attributes["title_evidence"] is None
     assert state.attributes["netflix_series_id"] is None
     assert state.attributes["observed_at"] is None

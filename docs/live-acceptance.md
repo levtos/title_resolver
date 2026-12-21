@@ -1,6 +1,6 @@
 # Live-Abnahme und Prisma-Vorbereitung
 
-Für Version 0.5.0 gilt ergänzend die [Abnahme des Stabilitätsupdates](reliability.md#live-abnahme). Die früheren Überlegungen zu Prisma sind historisch.
+Ab Version 0.5.0 gilt ergänzend die [Abnahme in den Entscheidungsregeln](reliability.md#live-abnahme). Die früheren Überlegungen zu Prisma sind historisch.
 
 ## Ausgangsbefund
 

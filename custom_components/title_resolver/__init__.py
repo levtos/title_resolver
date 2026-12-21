@@ -1,4 +1,4 @@
-"""Set up the Netflix viewing-history platform."""
+"""Set up the shared Apple TV resolver with its Netflix history."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -7,6 +7,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .const import CONF_COOKIE
 from .coordinator import NetflixCoordinator
+from .tmdb import kind_store
 
 type TitleResolverEntry = ConfigEntry[NetflixCoordinator]
 
@@ -27,3 +28,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TitleResolverEntry) -> b
 async def async_unload_entry(hass: HomeAssistant, entry: TitleResolverEntry) -> bool:
     """Unload the platform and stop polling."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop stored lookups together with the setup."""
+    await kind_store(hass, entry.entry_id).async_remove()

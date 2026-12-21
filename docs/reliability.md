@@ -1,6 +1,29 @@
-# Entscheidungen und Abnahme für 0.5.0
+# Entscheidungen und Abnahme für 0.6.0
 
-[Auftrag #7](https://github.com/levtos/title_resolver/issues/7) · [Betrieb und Diagnose](../README.md) · [Grundlegende Abnahme](live-acceptance.md)
+[Auftrag #9](https://github.com/levtos/title_resolver/issues/9) · [Auftrag #7 (0.5.0)](https://github.com/levtos/title_resolver/issues/7) · [Betrieb und Diagnose](../README.md) · [Grundlegende Abnahme](live-acceptance.md)
+
+## Haltezeit
+
+pyatv meldet die App, die zuletzt etwas abgespielt hat, und nicht die sichtbare App. Während Netflix läuft, erscheint deshalb kurz eine alte pausierte Sitzung oder keine App. Bis 0.5.0 beendete das die Sitzung und der Titel ging verloren.
+
+- Sofort gewechselt wird nur, wenn eine andere erkennbare App `playing` meldet. `off` und `standby` beenden sofort. Alles andere startet die Haltezeit von 180 Sekunden (60 bis 600 einstellbar). Dazu gehören auch `unknown` und `unavailable`, denn einen Verbindungsabbruch meldet Home Assistant nicht als `off`.
+- Die Frist zählt ab dem ersten fremden Signal. Weitere fremde Signale verlängern sie nicht. Meldet sich die gehaltene App selbst, endet die Haltezeit.
+- **Netflix** wird ab der ersten Meldung gehalten, auch ohne vorheriges `playing`. **Die neue Entität** hält eine App erst, wenn sie seit dem Einschalten gespielt hat. Beide Zähler laufen getrennt.
+- In der Haltezeit ruhen Verlaufs- und Katalogabrufe. Sitzung, Titel, Verlaufsseite und Vormerkung bleiben unverändert. Nach der Rückkehr wird sofort abgerufen und mit der Seite von vor dem Sprung verglichen. Ein Eintrag mit früherer Zeit als der Sprung zählt damit als neu.
+- Trifft eine Antwort oder ein Fehler erst in der Haltezeit ein, wird sie verworfen. Ausnahme ist die erste Antwort einer Sitzung. Sie wird als Vergleichsbasis gebraucht, kann aber keinen Titel bestätigen. Eine Sperre nach HTTP 429 gilt immer.
+- Nach Ablauf gilt als Austrittszeit der Beginn der Haltezeit.
+- Die Netflix-Entität behält in der Haltezeit `reference_app`, `reference_state` und `playback_state`. `title_identity` ist `held`. Bei verlorener Referenz zeigt `reference_state` weiterhin `unknown` oder `unavailable`.
+- Nach einem Neustart von Home Assistant ist nicht bekannt, was vorher gespielt hat. Eine pausierte App erscheint in der neuen Entität erst nach dem Fortsetzen.
+
+## Medienart
+
+Die Regeln je App stehen als Daten in [`apps.py`](../custom_components/title_resolver/apps.py). Eine neue App braucht dort nur einen Eintrag. Liefert die Regel keine Medienart, fragt der Resolver TMDB, sobald ein Titel zehn Sekunden unverändert spielt.
+
+- Es zählen nur exakte Titel oder Originaltitel. Groß- und Kleinschreibung und Satzzeichen sind egal.
+- Ein Film braucht eine gemeldete Dauer von mindestens 40 Minuten. Sonst ließe sich ein Trailer mit demselben Titel nicht ausschließen.
+- Gibt es Film und Serie mit demselben Titel, entscheidet ein Folgenwechsel oder eine Laufzeit, die nur zu einer Seite passt. Sonst bleibt `unknown`.
+- Treffer gelten 180 Tage, weil die [TMDB-Bedingungen](https://www.themoviedb.org/api-terms-of-use) eine Speicherung über sechs Monate verbieten. „Nicht gefunden“ gilt sieben Tage. Fehler werden nicht gespeichert. Ohne Token werden gespeicherte Ergebnisse gelöscht.
+- TMDB ändert nie `media_title`, nur Medienart und Serienname.
 
 ## Titel und Sitzung
 
@@ -8,7 +31,7 @@ Der lokale Player beschreibt die App und den Wiedergabezustand. Die erste Seite 
 
 Bei durchgehendem `playing` reicht ein eindeutiger neuerer Eintrag oder der steigende Bookmark einer vergleichbaren Zeile. Auch eine ältere Zeile kann gewinnen. Der Wechsel A → B → C → A benötigt keine neue App-Sitzung. Bei mehreren signalgebenden IDs oder doppelten Schlüsseln im Vergleich bleibt die Auswahl gesperrt.
 
-Bei einer Unterbrechung kann der Resolver A weiter anzeigen und gleichzeitig genau eine Änderung für B vormerken. Er speichert den Zeilenschlüssel, den Bookmark, die Herkunft des Signals und den Beginn der Vormerkung nur im Arbeitsspeicher. Eine solche Vormerkung setzt eine sichtbare Identität und ein exklusives Profil voraus. Für einen bestätigten App-Wechsel gilt weiterhin die eigenständige Eintrittsprüfung mit der Austrittszeit als Untergrenze.
+Bei einer Unterbrechung kann der Resolver A weiter anzeigen und gleichzeitig genau eine Änderung für B vormerken. Er speichert den Zeilenschlüssel, den Bookmark, die Herkunft des Signals und den Beginn der Vormerkung nur im Arbeitsspeicher. Eine solche Vormerkung setzt ein exklusives Profil voraus. Seit 0.6.0 ist kein sichtbarer Titel mehr nötig, denn der erste Eintrag einer Sitzung erscheint oft schon im Leerlauf. Ohne die Bestätigung bei `playing` wird er nie angezeigt. Für einen bestätigten App-Wechsel gilt weiterhin die eigenständige Eintrittsprüfung mit der Austrittszeit als Untergrenze.
 
 Ein bei `playing` gestarteter und in `playing` abgeschlossener Abruf muss die Zeile bestätigen. Bei einer neuen Folge muss sie weiterhin die jüngste sein. Bei einer fortgesetzten Folge darf sie weiter unten stehen. Ein bislang vorhandener Bookmark darf weder fehlen noch zurückgehen. Konkurrenz, fehlende Bestätigung, Stop, Sitzungsende, Referenzverlust, Reload und Fehler verwerfen die Vormerkung. Eine spätere unabhängige Beobachtung bleibt möglich.
 
@@ -40,6 +63,7 @@ Die 95 Auditfälle sind eine Prüfmatrix. Mehrere Fälle teilen sich dieselbe te
 | D01–D24 | [Parser](../tests/test_netflix.py) und [Seitendifferenzen](../tests/test_reliability.py) | Unsichtbare Wiederholung, Verlauf außerhalb der ersten Seite, Profilwechsel am Gerät und verspätete fremde Fortschritte. |
 | Z01–Z15 und N01–N18 | [HA-Lebenszyklus](../tests/test_home_assistant.py) und [verzögerte Antworten, Fehler, Cache und Abbruch](../tests/test_runtime_reliability.py) | Kein Lasttest, kein absichtlicher Ausfall am Dienst, keine Garantie über das Netflix-Antwortformat. |
 | P01–P08 | [Sechs Projektionen](prisma-netflix-cases.json), HA-Folge und [Verbrauchertests](https://github.com/levtos/prisma/blob/v1.1.0/tests/test_netflix.py) | Aktive Bindung, lokale Gültigkeitsdauer und nachgelagerte Cover-Anzeige separat abnehmen. |
+| Haltezeit, App-Regeln, Medienart (0.6.0) | [App-Sitzung](../tests/test_session.py), [Regeln je App](../tests/test_apps.py), [TMDB](../tests/test_tmdb.py) und [HA-Abläufe beider Entitäten](../tests/test_apple_tv.py) | Joyn, Infuse und Swiftfin sind nicht gemessen. Ob eine App die Dauer meldet, zeigt erst der Alltag. |
 
 Die Sequenzen S01–S03 prüfen mehrere Folgen, das Vormerken und Konkurrenz. S04–S06 und S14 vergleichen Rückkehr, gleiche Zeiten und Reset. S07–S12 betreffen Lücken, Zukunftsdaten, das Verschwinden von Zeilen, Stop und unveränderte Seiten. S13 und S15–S16 unterscheiden wiederkehrende IDs und Textänderungen. Ein verspäteter Anstieg einer älteren Zeile kann dieselben Daten liefern wie eine echte Rückkehr. Ein identischer vollständig gesehener Titel ohne Delta bleibt unentscheidbar.
 
@@ -49,4 +73,5 @@ Die Sequenzen S01–S03 prüfen mehrere Folgen, das Vormerken und Konkurrenz. S0
 2. Automatische Folgewechsel mit und ohne Spot vergleichen. Während der Unterbrechung auf Phase, Vormerkung und unveränderte Beobachtungszeit achten. Nach Rückkehr ID, Titel, Staffel und Episode zusammen prüfen.
 3. Eine ältere teilweise und eine vollständig gesehene Folge erneut starten. Prüfen, ob ein neuer Eintrag oder ein vergleichbarer Anstieg sichtbar ist. Ohne Signal keine sichere Zuordnung erwarten.
 4. Pause, Stop, App-Wechsel und Rückkehr prüfen. Eine alte Antwort darf den ausgeblendeten Titel nicht freigeben. Bei optionaler Prisma-Anbindung die Schlüssel und unveränderte Zähler kontrollieren.
-5. Für eine Rückmeldung genügen relative Zeiten, A/B/C, Zustände und Entscheidungswerte. Keine echten Titel, Inhaltskennungen, Profilinformationen, Rohantworten oder Zugangsdaten veröffentlichen.
+5. Ab 0.6.0 im normalen Alltag beide Entitäten im HA-Verlauf vergleichen. Bei kurzen Sprüngen müssen Titel und `netflix_session_generation` gleich bleiben. Nach echten App-Wechseln und AirPlay die aktive App prüfen.
+6. Für eine Rückmeldung genügen relative Zeiten, A/B/C, Zustände und Entscheidungswerte. Keine echten Titel, Inhaltskennungen, Profilinformationen, Rohantworten oder Zugangsdaten veröffentlichen.
