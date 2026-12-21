@@ -91,6 +91,7 @@ APPS = (
     # Private titles: these must never leave Home Assistant.
     App(("stashyTV",), (), (Case("nothing"),), lookup=False),
     App(("AirPlay",), ("com.apple.tvairplay",), lookup=False),
+    App(("Fotos", "Photos"), (), lookup=False),
 )
 DEFAULT = App()
 # Nothing is known about the source, so its title stays local as well.

@@ -3,7 +3,7 @@
     "step": {
       "init": {
         "title": "Wiedergabe-Referenz auswählen",
-        "description": "Wähle die Media-Player-Entität deines Apple TV. Ohne Referenz werden keine aktuellen Titel angezeigt.\n\nMit einem API-Lesezugriffstoken von [TMDB](https://www.themoviedb.org/settings/api) erkennt der Resolver Filme und Serien auch bei Apps, die die Medienart nicht melden. Dafür sendet er deren Titel an TMDB. Titel aus AirPlay und stashyTV werden nie gesendet. Das Token wird im Klartext in der Home-Assistant-Konfiguration gespeichert.\n\n{tmdb_notice}",
+        "description": "Wähle die Media-Player-Entität deines Apple TV. Ohne Referenz werden keine aktuellen Titel angezeigt.\n\nMit einem API-Lesezugriffstoken von [TMDB](https://www.themoviedb.org/settings/api) erkennt der Resolver Filme und Serien auch bei Apps, die die Medienart nicht melden. Dafür sendet er deren Titel an TMDB. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Das Token wird im Klartext in der Home-Assistant-Konfiguration gespeichert.\n\n{tmdb_notice}",
         "data": {
           "reference_entity": "Media-Player-Referenz",
           "exclusive_profile": "Profil wird nur auf der gewählten Referenz genutzt (erlaubt vorläufige Titelzuordnung)",

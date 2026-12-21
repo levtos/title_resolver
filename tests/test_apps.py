@@ -30,6 +30,23 @@ def test_episode_notations_are_equal(app, second):
     assert rule.lookup
 
 
+def test_wrapped_double_episode_is_recognized():
+    signal = Signal.read(
+        "playing",
+        {
+            "app_name": "Disney+",
+            "media_title": "Serie\r\nZusatz",
+            "media_artist": "S1:F1 Teil A\n Teil  B",
+        },
+    )
+    assert read(find(signal), signal) == episode("Teil A Teil B", "Serie Zusatz", 1, 1)
+
+
+def test_blank_fields_count_as_missing():
+    signal = Signal.read("playing", {"app_id": " \n", "media_title": "\n"})
+    assert (signal.app_id, signal.title) == (None, None)
+
+
 def test_episode_without_a_name_keeps_the_series_as_title():
     assert media("Disney+", "Serie", "S1:F2")[1] == episode("Serie", "Serie", 1, 2)
 
@@ -101,6 +118,8 @@ def test_apps_without_titles():
         ("stashyTV", "test.unlisted"),
         ("AirPlay", "com.apple.TVAirPlay"),
         ("Anderer Name", "com.apple.TVAirPlay"),
+        ("Fotos", "test.unlisted"),
+        ("Photos", "test.unlisted"),
         ("Netflix", "com.netflix.Netflix"),
         ("Fitness", "test.unlisted"),
         (None, None),

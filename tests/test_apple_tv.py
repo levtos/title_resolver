@@ -307,7 +307,7 @@ async def test_tmdb_option_and_published_kind(
     tv, _ = await report(hass, "playing", {**clip, "media_duration": 6000})
     assert tv.attributes["media_kind"] == "movie"
 
-    for app in ("stashyTV", "AirPlay"):
+    for app in ("stashyTV", "AirPlay", "Fotos"):
         await report(
             hass,
             "playing",

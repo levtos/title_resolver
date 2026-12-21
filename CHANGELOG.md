@@ -5,8 +5,8 @@
 - Neue Entität `media_player.title_resolver_apple_tv` für alle Apple-TV-Apps. Sie zeigt eine eindeutige App mit Status, Titel, Serie, Folge und Medienart. `media_player.title_resolver_netflix` bleibt mit allen Attributen bestehen, die Einrichtung läuft ohne Neuanlage weiter.
 - Netflix-Titel gehen nicht mehr verloren, wenn das Apple TV kurz eine alte pausierte App oder gar keine App meldet. Der Resolver hält Titel und Verlaufsvergleich bis zu 180 Sekunden. Die Zeit ist einstellbar. Spielt eine andere App oder ist das Gerät aus, gilt das sofort.
 - Der Resolver merkt eine neue Netflix-Folge jetzt auch vor, wenn noch kein Titel sichtbar ist. Angezeigt wird sie erst nach einer Bestätigung während der Wiedergabe.
-- Jede App hat eine eigene Regel für ihre Titel. Beide Schreibweisen von Prime Video ergeben dieselbe Folge, und Titel mit Bindestrich bleiben ganz.
-- Mit einem TMDB-Token erkennt der Resolver Film oder Serie auch bei Apps, die das nicht melden. Unklare Fälle, Trailer und kurze Clips bleiben unbekannt. Titel aus AirPlay und stashyTV werden nie gesendet. Ohne Token läuft alles andere normal.
+- Jede App hat eine eigene Regel für ihre Titel. Beide Schreibweisen von Prime Video ergeben dieselbe Folge, Doppelfolgen von Disney+ werden erkannt, und Titel mit Bindestrich bleiben ganz.
+- Mit einem TMDB-Token erkennt der Resolver Film oder Serie auch bei Apps, die das nicht melden. Unklare Fälle, Trailer und kurze Clips bleiben unbekannt. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Ohne Token läuft alles andere normal.
 - Die Live-Abnahme am Apple TV steht aus.
 
 ## 0.5.0

@@ -43,7 +43,7 @@ Das Apple TV meldet zeitweise eine alte pausierte App, obwohl eine andere läuft
 
 ### Medienart über TMDB
 
-Manche Apps melden nicht, ob ein Film oder eine Serie läuft. Mit einem [API-Lesezugriffstoken von TMDB](https://www.themoviedb.org/settings/api) schlägt der Resolver das nach. Trage es unter **Konfigurieren** ein. Dafür sendet er den Titel an TMDB, einmal je Titel. Titel aus AirPlay und stashyTV werden nie gesendet. Ohne Token oder bei einem Ausfall bleibt nur die Medienart unbekannt.
+Manche Apps melden nicht, ob ein Film oder eine Serie läuft. Mit einem [API-Lesezugriffstoken von TMDB](https://www.themoviedb.org/settings/api) schlägt der Resolver das nach. Trage es unter **Konfigurieren** ein. Dafür sendet er den Titel an TMDB, einmal je Titel. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Ohne Token oder bei einem Ausfall bleibt nur die Medienart unbekannt.
 
 Home Assistant speichert das Token wie den Netflix-Cookie im Klartext in seinen Konfigurationsdaten. Es erscheint weder in Attributen noch in Logs.
 

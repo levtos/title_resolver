@@ -10,7 +10,8 @@ LOST_STATES = frozenset({"unknown", "unavailable"})
 
 
 def _text(value: object) -> str | None:
-    return (value.strip() or None) if isinstance(value, str) else None
+    # Apps wrap long names, for example the two parts of a double episode.
+    return (" ".join(value.split()) or None) if isinstance(value, str) else None
 
 
 @dataclass(frozen=True, slots=True)
