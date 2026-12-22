@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -22,6 +23,7 @@ from custom_components.title_resolver.tmdb import (
     decide,
     kind_store,
     normalize,
+    short_title,
 )
 
 from .test_home_assistant import Response
@@ -48,6 +50,7 @@ def show(name="Beispiel", identifier=2):
     [
         (Result(), 100, ("unknown", "not_found")),
         (Result(shows=(None,)), None, ("tvshow", "title_match")),
+        (Result(shows=(None,), short=True), None, ("tvshow", "short_title_match")),
         (Result((None,)), 100, ("movie", "title_match")),
         (Result((None,)), 2, ("unknown", "too_short")),
         (Result((None,)), None, ("unknown", "no_duration")),
@@ -155,6 +158,93 @@ async def test_one_lookup_per_title(
     await settle(hass, freezer)
     assert again.result("beispiel") == expected
     assert len(calls) == count
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        ("Kurz - Eins", "Kurz"),
+        ("Kurz – Eins", "Kurz"),
+        ("Kurz: Eins", "Kurz"),
+        ("Kurz: Eins - Zwei", "Kurz"),
+        ("Kurz - Eins: Zwei", "Kurz"),
+        ("Kurz", None),
+        ("Kurz-Eins", None),
+        ("Kurz:Eins", None),
+        (": Eins", None),
+    ],
+)
+def test_short_title(title, expected):
+    assert short_title(title) == expected
+
+
+@pytest.mark.parametrize(
+    "answers, queries, expected",
+    [
+        # The full title always wins and needs no second search.
+        (
+            [found(movie("Kurz: Eins")), found()],
+            ["Kurz: Eins"] * 2,
+            Result((None,)),
+        ),
+        (
+            [found(), found(), found(show("Kurz")), found(movie("Kurzer"))],
+            ["Kurz: Eins"] * 2 + ["Kurz"] * 2,
+            Result(shows=(None,), short=True),
+        ),
+        # A namesake film or a film alone never decides anything.
+        (
+            [found(), found(), found(show("Kurz")), found(movie("Kurz"))],
+            ["Kurz: Eins"] * 2 + ["Kurz"] * 2,
+            Result(),
+        ),
+        ([found()] * 3, ["Kurz: Eins"] * 2 + ["Kurz"], Result()),
+    ],
+)
+async def test_short_title_is_searched_once_after_a_full_miss(
+    hass, netflix_http, freezer, lookup, answers, queries, expected
+):
+    queue, calls = netflix_http
+    queue.extend(answers)
+    kinds, entry = await lookup()
+    playing = Candidate("test.app", "Kurz: Eins", None)
+    kinds.watch(playing)
+    await settle(hass, freezer)
+    assert [options["params"]["query"] for _, _, options in calls] == queries
+    assert kinds.result("Kurz: Eins") == expected
+    # Hits and misses are both kept across a reload.
+    again, _ = await lookup(entry=entry)
+    again.watch(playing)
+    await settle(hass, freezer)
+    assert again.result("Kurz: Eins") == expected
+    assert len(calls) == len(queries)
+    freezer.tick(timedelta(days=8))
+    assert (again.result("Kurz: Eins") is None) is (expected == Result())
+
+
+async def test_misses_from_older_versions_expire_with_the_update(
+    hass, netflix_http, lookup, freezer
+):
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    checked = dt_util.utcnow().isoformat()
+    language = hass.config.language
+    await kind_store(hass, entry.entry_id).async_save(
+        {
+            "titles": {
+                f"{language}|{normalize(title)}": {
+                    "movies": movies,
+                    "shows": [],
+                    "checked_at": checked,
+                }
+                for title, movies in (("Kurz: Eins", []), ("Beispiel", [None]))
+            }
+        }
+    )
+    freezer.tick(1)
+    kinds, _ = await lookup(entry=entry)
+    assert kinds.result("Kurz: Eins") is None
+    assert kinds.result("Beispiel") == Result((None,))
 
 
 async def test_results_expire(hass, netflix_http, freezer, lookup):

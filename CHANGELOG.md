@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## 0.6.2
+
+- Verlässt du eine App, erscheint nach der Haltezeit keine früher gespielte App mehr als „pausiert“. `media_player.title_resolver_apple_tv` meldet dann `idle`, bis wieder etwas spielt.
+- Das gilt auch nach AirPlay: Eine vorher pausierte App erscheint erst wieder beim Weiterspielen. Pausierst du die laufende App, bleibt sie wie bisher sichtbar.
+- Serien, deren Titel einen Untertitel enthält, werden besser erkannt. Findet TMDB den vollen Titel nicht, sucht der Resolver einmal mit dem Teil davor. Daraus folgt nur „Serie“, nie „Film“. Der angezeigte Titel bleibt unverändert.
+- Gespeicherte „nicht gefunden“-Ergebnisse früherer Versionen verfallen, damit die neue Suche sofort greift.
+
 ## 0.6.1
 
 - Verlässt du eine App direkt aus der Wiedergabe, zeigt `media_player.title_resolver_apple_tv` jetzt sofort `paused` statt bis zu 180 Sekunden `playing`. App und Titel bleiben wie bisher gehalten.

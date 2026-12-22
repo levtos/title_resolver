@@ -75,13 +75,12 @@ class Hold:
 
 
 class Session:
-    """Track the app that has really been playing since the device was switched on."""
+    """Track the active app; only playback makes an app active."""
 
     def __init__(self, hold: timedelta) -> None:
         self.hold = Hold(hold)
         self.active: Signal | None = None
         self.raw = Signal()
-        self._played: set[str] = set()
         self._ids: dict[str, str] = {}
 
     @property
@@ -103,14 +102,12 @@ class Session:
         key = self._key(signal)
         if signal.state in OFF_STATES:
             self.active = None
-            self._played.clear()
             self.hold.clear()
             return
         playing = signal.state == "playing"
         lost = signal.state in LOST_STATES
-        if signal.switches_app:
-            self._played.add(key)
-        elif self.active and (lost or key != self._key(self.active)):
+        own = self.active is not None and key == self._key(self.active)
+        if self.active and not signal.switches_app and (lost or not own):
             if self.hold.keep(now):
                 # App and title are held, but nothing plays once the device rests.
                 # A lost connection says nothing, so the last status stays.
@@ -121,4 +118,7 @@ class Session:
                     self.active = replace(self.active, state="paused")
                 return
         self.hold.clear()
-        self.active = signal if playing or (key in self._played and not lost) else None
+        # An old paused session and a real return look the same, so a resting app
+        # only stays active if it already was.
+        stays = own and signal.identified and not lost
+        self.active = signal if playing or stays else None

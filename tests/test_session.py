@@ -109,14 +109,34 @@ def test_power_off_ends_hold_and_forgets_played_apps(device, state):
     assert device.report(app("A", "paused"), 1) == (None, False)
 
 
+def test_previously_played_app_does_not_return_as_a_ghost(device):
+    device.report(app("A"))
+    device.report(app("B"), 10)
+    assert device.report(app("A", "paused"), 10) == ("B", True)
+    assert device.report(app("A", "paused"), 179) == ("B", True)
+    assert device.report(app("A", "paused"), 1) == (None, False)
+    for state in ("paused", "idle", "unknown"):
+        assert device.report(app("A", state), 300) == (None, False)
+        assert device.report(app("B", state), 300) == (None, False)
+    assert device.report(app("A"), 1) == ("A", False)
+
+
 def test_airplay_then_back_to_the_previously_paused_app(device):
     device.report(app("A"))
     device.report(app("A", "paused"), 10)
     assert device.report(app("AirPlay"), 10) == ("AirPlay", False)
     assert device.report(app("A", "paused"), 60) == ("AirPlay", True)
-    # A has played since power-on, so it is a real session and not an old one.
-    assert device.report(app("A", "paused"), 180) == ("A", False)
-    assert device.session.active.state == "paused"
+    # A ghost looks the same, so A only returns once it plays again.
+    assert device.report(app("A", "paused"), 180) == (None, False)
+    assert device.report(app("A"), 5) == ("A", False)
+
+
+@pytest.mark.parametrize("state", ["paused", "idle"])
+def test_active_app_stays_active_while_it_rests_itself(device, state):
+    device.report(app("A"))
+    for _ in range(3):
+        assert device.report(app("A", state), 600) == ("A", False)
+        assert device.session.active.state == state
 
 
 def test_report_with_only_the_name_is_still_the_same_app(device):

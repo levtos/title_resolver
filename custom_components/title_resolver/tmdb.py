@@ -42,6 +42,7 @@ MISSING_TTL = timedelta(days=7)
 MAX_TITLES = 2000
 MAX_DETAILS = 3
 MIN_FILM_MINUTES = 40
+SUBTITLE = re.compile(r" [-\N{EN DASH}] |: ")
 
 
 class TmdbError(Exception):
@@ -72,6 +73,13 @@ class Result:
     movies: tuple[float | None, ...] = ()
     shows: tuple[float | None, ...] = ()
     episodes: bool = False
+    short: bool = False
+
+
+def short_title(title: str) -> str | None:
+    """Return the part before the first subtitle separator."""
+    head, *subtitle = SUBTITLE.split(title, maxsplit=1)
+    return (head.strip() or None) if subtitle else None
 
 
 def normalize(title: str) -> str:
@@ -97,7 +105,7 @@ def decide(result: Result, duration: float | None) -> tuple[Kind, str]:
     if not result.movies and not result.shows:
         return "unknown", "not_found"
     if not result.movies:
-        return "tvshow", "title_match"
+        return "tvshow", "short_title_match" if result.short else "title_match"
     if result.shows:
         if result.episodes:
             return "tvshow", "episode_change"
@@ -212,7 +220,19 @@ class TmdbClient:
             return Result(
                 await self._runtimes("movie", movies), await self._runtimes("tv", shows)
             )
-        return Result((None,) if movies else (), (None,) if shows else ())
+        if movies or shows:
+            return Result((None,) if movies else (), (None,) if shows else ())
+        return await self._lookup_short(title, language)
+
+    async def _lookup_short(self, title: str, language: str) -> Result:
+        """A shortened title only ever proves a series without a namesake film."""
+        if (
+            (short := short_title(title))
+            and await self._matches("tv", short, language)
+            and not await self._matches("movie", short, language)
+        ):
+            return Result(shows=(None,), short=True)
+        return Result()
 
 
 def kind_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -269,6 +289,8 @@ class KindLookup:
                 if isinstance(row, dict)
                 and _valid_runtimes(row.get("movies"))
                 and _valid_runtimes(row.get("shows"))
+                # Misses from before 0.6.2 were never searched by short title.
+                and (row["movies"] or row["shows"] or "short" in row)
             }
         if self._purge():
             await self._save()
@@ -328,7 +350,10 @@ class KindLookup:
         if self._client is None or (row := self._row(title)) is None:
             return None
         return Result(
-            tuple(row["movies"]), tuple(row["shows"]), row.get("episodes") is True
+            tuple(row["movies"]),
+            tuple(row["shows"]),
+            row.get("episodes") is True,
+            row.get("short") is True,
         )
 
     @callback
@@ -416,6 +441,7 @@ class KindLookup:
             row = {
                 "movies": list(result.movies),
                 "shows": list(result.shows),
+                "short": result.short,
                 "checked_at": dt_util.utcnow().isoformat(),
             }
             self._note_content(row, candidate)
