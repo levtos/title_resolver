@@ -243,6 +243,23 @@ async def test_real_exits(hass, active, netflix_http, freezer):
     assert tv.attributes["media_title"] == "Alt"
 
 
+async def test_expired_hold_does_not_bring_back_the_previous_app(
+    hass, active, netflix_http, freezer
+):
+    await report(hass, "off")
+    other = {"app_id": "test.tv", "app_name": "TV", "media_title": "Neu"}
+    await report(hass, "playing", OLD)
+    await report(hass, "playing", other)
+    tv, _ = await report(hass, "paused", OLD)
+    assert tv.attributes["held"] and tv.attributes["media_title"] == "Neu"
+    tv, _ = await wait(hass, freezer, 181)
+    assert tv.state == "idle" and not tv.attributes["held"]
+    assert "media_title" not in tv.attributes
+    assert tv.attributes.get("app_name") is None
+    tv, _ = await report(hass, "playing", OLD)
+    assert (tv.state, tv.attributes["media_title"]) == ("playing", "Alt")
+
+
 async def test_power_off_ends_a_hold(hass, active, netflix_http):
     await titled(hass, active, netflix_http[0])
     await report(hass, "paused", OLD)
@@ -316,6 +333,16 @@ async def test_tmdb_option_and_published_kind(
     assert tv.attributes["media_content_type"] == "tvshow"
     assert tv.attributes["media_kind_source"] == "tmdb"
     assert "TMDB" in tv.attributes["attribution"]
+
+    named = {**series, "media_title": "Kurz - Untertitel"}
+    queue.extend([found(), found(), found(show("Kurz")), found()])
+    await report(hass, "playing", named)
+    tv, _ = await wait(hass, freezer, 11)
+    assert tv.attributes["media_kind"] == "tvshow"
+    assert tv.attributes["media_kind_reason"] == "short_title_match"
+    # The app's own title stays, TMDB never shortens it.
+    assert tv.attributes["media_title"] == "Kurz - Untertitel"
+    assert tv.attributes["media_series_title"] == "Kurz - Untertitel"
 
     clip = {**OLD, "media_title": "Film", "media_duration": 120}
     queue.extend([found(movie("Film")), found()])

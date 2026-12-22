@@ -8,10 +8,11 @@ pyatv meldet die App, die zuletzt etwas abgespielt hat, und nicht die sichtbare 
 
 - Sofort gewechselt wird nur, wenn eine andere erkennbare App `playing` meldet. `off` und `standby` beenden sofort. Alles andere startet die Haltezeit von 180 Sekunden (60 bis 600 einstellbar). Dazu gehören auch `unknown` und `unavailable`, denn einen Verbindungsabbruch meldet Home Assistant nicht als `off`.
 - Die Frist zählt ab dem ersten fremden Signal. Weitere fremde Signale verlängern sie nicht. Meldet sich die gehaltene App selbst, endet die Haltezeit.
-- **Netflix** wird ab der ersten Meldung gehalten, auch ohne vorheriges `playing`. **Die neue Entität** hält eine App erst, wenn sie seit dem Einschalten gespielt hat. Beide Zähler laufen getrennt.
+- **Netflix** wird ab der ersten Meldung gehalten, auch ohne vorheriges `playing`. **Die neue Entität** hält eine App erst, wenn sie gespielt hat. Beide Zähler laufen getrennt.
 - In der Haltezeit ruhen Verlaufs- und Katalogabrufe. Sitzung, Titel, Verlaufsseite und Vormerkung bleiben unverändert. Nach der Rückkehr wird sofort abgerufen und mit der Seite von vor dem Sprung verglichen. Ein Eintrag mit früherer Zeit als der Sprung zählt damit als neu.
 - Trifft eine Antwort oder ein Fehler erst in der Haltezeit ein, wird sie verworfen. Ausnahme ist die erste Antwort einer Sitzung. Sie wird als Vergleichsbasis gebraucht, kann aber keinen Titel bestätigen. Eine Sperre nach HTTP 429 gilt immer.
 - Nach Ablauf gilt als Austrittszeit der Beginn der Haltezeit.
+- In der neuen Entität wird eine App seit 0.6.2 nur durch `playing` aktiv. Nach Ablauf der Haltezeit ist keine App aktiv, auch wenn das Gerät eine früher gespielte App als pausiert meldet. Eine alte Sitzung und eine echte Rückkehr sehen gleich aus. Pausiert die aktive App selbst, bleibt sie aktiv.
 - Die neue Entität hält App und Titel, den Status seit 0.6.1 nur eingeschränkt. Meldet das Gerät `paused` oder `idle`, wird aus `playing` sofort `paused`. Bei `unknown` und `unavailable` bleibt der letzte Status, ebenso ein vorheriges `paused` oder `idle`.
 - Die Netflix-Entität behält in der Haltezeit ihren Status sowie `reference_app`, `reference_state` und `playback_state`. `title_identity` ist `held`. Bei verlorener Referenz zeigt `reference_state` weiterhin `unknown` oder `unavailable`.
 - Nach einem Neustart von Home Assistant ist nicht bekannt, was vorher gespielt hat. Eine pausierte App erscheint in der neuen Entität erst nach dem Fortsetzen.
@@ -24,6 +25,7 @@ Die Regeln je App stehen als Daten in [`apps.py`](../custom_components/title_res
 - Ein Film braucht eine gemeldete Dauer von mindestens 40 Minuten. Sonst ließe sich ein Trailer mit demselben Titel nicht ausschließen.
 - Gibt es Film und Serie mit demselben Titel, entscheidet ein Folgenwechsel oder eine Laufzeit, die nur zu einer Seite passt. Sonst bleibt `unknown`.
 - Treffer gelten 180 Tage, weil die [TMDB-Bedingungen](https://www.themoviedb.org/api-terms-of-use) eine Speicherung über sechs Monate verbieten. „Nicht gefunden“ gilt sieben Tage. Fehler werden nicht gespeichert. Ohne Token werden gespeicherte Ergebnisse gelöscht.
+- Wird der volle Titel weder als Film noch als Serie gefunden, folgt eine Suche mit dem Teil vor dem ersten ` - `, ` – ` oder `: `. Ein exakter Serientreffer ohne gleichnamigen Film ergibt `tvshow` mit dem Grund `short_title_match`. Alles andere bleibt `not_found`.
 - TMDB ändert nie `media_title`, nur Medienart und Serienname.
 
 ## Titel und Sitzung
