@@ -267,6 +267,13 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         return self._hold.since is not None
 
     @callback
+    def async_update_listeners(self) -> None:
+        """A new Netflix title may need its poster before it is published."""
+        if not self._closed:
+            self.apple_tv.watch()
+        super().async_update_listeners()
+
+    @callback
     def _kind_changed(self) -> None:
         if not self._closed:
             self.apple_tv.changed()

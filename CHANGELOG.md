@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## 0.7.0
+
+- `media_player.title_resolver_apple_tv` zeigt bei Netflix jetzt ein Cover. Der Titel kommt wie bisher aus dem Netflix-Verlauf, das Poster dazu von TMDB. Bei Serien ist es das Poster der Serie.
+- Das vorhandene TMDB-Token reicht. Neu ist, dass damit auch deine Netflix-Titel an TMDB gesendet werden, je Serie oder Film einmal.
+- Gibt es mehrere gleichnamige Treffer, bleibt das Cover leer, damit kein falsches erscheint. Das neue Attribut `poster_reason` nennt den Grund.
+- Auch Titel anderer Apps, die der Resolver schon bei TMDB nachschlägt, bekommen ein Poster.
+- Damit das Cover im Combined Media Player erscheint, brauchst du dort Version 1.14.0.
+
 ## 0.6.2
 
 - Verlässt du eine App, erscheint nach der Haltezeit keine früher gespielte App mehr als „pausiert“. `media_player.title_resolver_apple_tv` meldet dann `idle`, bis wieder etwas spielt.

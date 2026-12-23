@@ -390,3 +390,99 @@ async def test_apple_tv_survives_an_expired_netflix_login(hass, active, netflix_
     tv, netflix = await report(hass, "playing", OLD)
     assert netflix.state == "unavailable"
     assert (tv.state, tv.attributes["media_title"]) == ("playing", "Alt")
+
+
+def episode(number, name="Serie"):
+    return film(number) | {
+        "title": f'{name}: Staffel 1: "Folge {number}"',
+        "episodeTitle": f"Folge {number}",
+        "seriesTitle": name,
+        "series": 900,
+        "type": "episode",
+    }
+
+
+async def test_netflix_poster(hass, active, netflix_http, freezer, caplog):
+    queue, calls = netflix_http
+    entry = active.config_entry
+    await report(hass, "off")
+    queue.append(Response("{}"))
+    await configure(hass, entry, {CONF_TMDB_TOKEN: TOKEN})
+    active = entry.runtime_data
+
+    async def play(*rows):
+        queue.extend([reply(*rows), Response("{}")])
+        await active.async_request_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert not queue
+        return hass.states.get(APPLE_TV)
+
+    def searches():
+        return [
+            options["params"]["query"]
+            for _, url, options in calls
+            if "/search/" in str(url)
+        ]
+
+    queue.append(reply(film(1)))
+    tv, _ = await report(hass, "playing", APP)
+    assert "entity_picture" not in tv.attributes
+    assert tv.attributes["poster_reason"] is None
+
+    tv = await play(episode(2), film(1))
+    assert tv.attributes["media_series_title"] == "Serie"
+    assert tv.attributes["poster_reason"] == "pending"
+    assert "attribution" not in tv.attributes
+    # Netflix keeps polling next to the lookup.
+    active._cancel_timer()
+    queue.extend([found(), found(show("Serie") | {"poster_path": "/serie.jpg"})])
+    tv, netflix = await wait(hass, freezer, 11)
+    assert searches() == ["Serie", "Serie"]
+    assert tv.attributes["poster_reason"] == "found"
+    # Clients get the picture from Home Assistant, never from TMDB.
+    assert tv.attributes["entity_picture"].startswith(
+        f"/api/media_player_proxy/{APPLE_TV}"
+    )
+    assert "TMDB" in tv.attributes["attribution"]
+    # Title and kind still come from Netflix.
+    assert tv.attributes["media_title"] == "Folge 2"
+    assert tv.attributes["media_kind_source"] == "netflix"
+    assert "entity_picture" not in netflix.attributes
+    picture = tv.attributes["entity_picture"]
+
+    tv = await play(episode(3), episode(2), film(1))
+    assert tv.attributes["media_title"] == "Folge 3"
+    assert tv.attributes["entity_picture"] == picture
+    active._cancel_timer()
+    await wait(hass, freezer, 11)
+    assert len(searches()) == 2
+
+    # The poster belongs to the held title, a new title never inherits it.
+    tv, _ = await report(hass, "paused", OLD)
+    assert tv.attributes["held"]
+    assert tv.attributes["entity_picture"] == picture
+    queue.append(reply(episode(3), episode(2), film(1)))
+    await report(hass, "playing", APP)
+    tv = await play(film(4), episode(3), episode(2), film(1))
+    assert tv.attributes["media_title"] == "Film 4"
+    assert "entity_picture" not in tv.attributes
+    active._cancel_timer()
+    queue.extend([found(movie("Film 4") | {"poster_path": "/film.jpg"}), found()])
+    tv, _ = await wait(hass, freezer, 11)
+    assert searches()[2:] == ["Film 4", "Film 4"]
+    assert tv.attributes["entity_picture"] != picture
+    assert not queue
+    assert TOKEN not in caplog.text
+
+
+async def test_netflix_titles_stay_local_without_a_token(
+    hass, active, netflix_http, freezer
+):
+    queue, calls = netflix_http
+    await titled(hass, active, queue)
+    active._cancel_timer()
+    count = len(calls)
+    tv, _ = await wait(hass, freezer, 11)
+    assert tv.attributes["poster_reason"] == "no_key"
+    assert "entity_picture" not in tv.attributes
+    assert len(calls) == count

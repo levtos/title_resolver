@@ -250,8 +250,14 @@ class AppleTVPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         return MediaType(kind) if kind in {"movie", "tvshow", "music"} else None
 
     @property
+    def media_image_url(self) -> str | None:
+        """Home Assistant loads the poster itself and serves it to clients."""
+        return self._view.poster
+
+    @property
     def attribution(self) -> str | None:
-        return ATTRIBUTION if self._view.kind_source == "tmdb" else None
+        view = self._view
+        return ATTRIBUTION if view.kind_source == "tmdb" or view.poster else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -266,6 +272,7 @@ class AppleTVPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             "title_source": view.title_source,
             "title_quality": view.title_quality,
             "observed_at": view.observed_at.isoformat() if view.observed_at else None,
+            "poster_reason": view.poster_reason,
             "reference_entity": self.coordinator.reference,
             "resolver_version": self._version,
         }

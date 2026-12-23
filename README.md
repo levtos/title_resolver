@@ -41,9 +41,19 @@ Das Apple TV meldet zeitweise eine alte pausierte App, obwohl eine andere läuft
 | `held`, `held_since`, `held_until` | Haltezeit |
 | `title_source`, `title_quality`, `observed_at` | Herkunft, Qualität und Zeitpunkt des Titels |
 
-### Medienart über TMDB
+### Medienart und Poster über TMDB
 
-Manche Apps melden nicht, ob ein Film oder eine Serie läuft. Mit einem [API-Lesezugriffstoken von TMDB](https://www.themoviedb.org/settings/api) schlägt der Resolver das nach. Trage es unter **Konfigurieren** ein. Dafür sendet er den Titel an TMDB, einmal je Titel. Findet TMDB einen Titel mit Untertitel nicht, sucht der Resolver einmal mit dem Teil vor ` - `, ` – ` oder `: `. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Ohne Token oder bei einem Ausfall bleibt nur die Medienart unbekannt.
+Manche Apps melden nicht, ob ein Film oder eine Serie läuft. Mit einem [API-Lesezugriffstoken von TMDB](https://www.themoviedb.org/settings/api) schlägt der Resolver das nach. Trage es unter **Konfigurieren** ein. Dafür sendet er den Titel an TMDB, einmal je Titel. Findet TMDB einen Titel mit Untertitel nicht, sucht der Resolver einmal mit dem Teil vor ` - `, ` – ` oder `: `. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Ohne Token oder bei einem Ausfall fehlen nur Medienart und Poster.
+
+Seit 0.7.0 liefert `media_player.title_resolver_apple_tv` bei Netflix auch ein Poster. Der Titel kommt weiter aus dem Netflix-Verlauf. Mit Token sucht der Resolver den Seriennamen oder Filmtitel dazu bei TMDB, sobald er zehn Sekunden spielt. Bei Serien ist es das Poster der Serie, nicht der Folge. Titel anderer Apps, die ohnehin nachgeschlagen werden, bekommen ihr Poster ohne zusätzliche Suche. Home Assistant lädt das Bild von TMDB und gibt es selbst an deine Geräte weiter.
+
+| `poster_reason` | Bedeutung |
+|---|---|
+| `found` | Poster vorhanden |
+| `no_unique_poster` | kein Treffer, mehrere gleichnamige Treffer oder kein Bild bei TMDB |
+| `pending` | Suche steht noch aus |
+| `lookup_failed`, `invalid_key`, `no_key` | TMDB nicht erreichbar, Token abgelehnt, kein Token |
+| leer | für diesen Inhalt wird kein Poster gesucht |
 
 Home Assistant speichert das Token wie den Netflix-Cookie im Klartext in seinen Konfigurationsdaten. Es erscheint weder in Attributen noch in Logs.
 

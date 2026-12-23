@@ -27,6 +27,8 @@ Die Regeln je App stehen als Daten in [`apps.py`](../custom_components/title_res
 - Treffer gelten 180 Tage, weil die [TMDB-Bedingungen](https://www.themoviedb.org/api-terms-of-use) eine Speicherung über sechs Monate verbieten. „Nicht gefunden“ gilt sieben Tage. Fehler werden nicht gespeichert. Ohne Token werden gespeicherte Ergebnisse gelöscht.
 - Wird der volle Titel weder als Film noch als Serie gefunden, folgt eine Suche mit dem Teil vor dem ersten ` - `, ` – ` oder `: `. Ein exakter Serientreffer ohne gleichnamigen Film ergibt `tvshow` mit dem Grund `short_title_match`. Alles andere bleibt `not_found`.
 - TMDB ändert nie `media_title`, nur Medienart und Serienname.
+- Ein Poster erscheint nur bei genau einem exakten Treffer der passenden Medienart. Bei Netflix steht die Medienart aus dem Verlauf fest, TMDB liefert dort nur das Bild. Netflix-Folgen zählen nie als Folgenwechsel für andere Apps.
+- Treffer aus Versionen vor 0.7.0 bleiben gültig und werden beim nächsten Abspielen einmal neu gesucht, um das Poster zu ergänzen. Scheitert die Suche, bleibt der alte Treffer erhalten.
 
 ## Titel und Sitzung
 
