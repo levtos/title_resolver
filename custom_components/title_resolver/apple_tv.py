@@ -30,6 +30,8 @@ class View:
     title_source: str | None = None
     title_quality: str = "unknown"
     observed_at: datetime | None = None
+    poster: str | None = None
+    poster_reason: str | None = None
 
 
 class AppleTV:
@@ -50,12 +52,33 @@ class AppleTV:
         title = (active.app_id or active.app_name, media) if media.title else None
         if title != self._title:
             self._title, self._observed_at = title, now if title else None
-        playing = active and active.state == "playing" and not self.session.held
-        self._coordinator.kinds.watch(
-            Candidate(title[0] or "", media.title, active.content_id)
-            if playing and title and media.kind is None and app.lookup
-            else None
-        )
+        self.watch()
+
+    def watch(self) -> None:
+        """Offer the title that is really playing for one TMDB lookup."""
+        active, candidate = self.session.active, None
+        if active and active.state == "playing" and not self.session.held:
+            app = find(active)
+            if app.history:
+                if title := self._netflix_title():
+                    # Its kind is known; episodes must not count as evidence.
+                    candidate = Candidate("netflix", title, None)
+            elif app.lookup:
+                media = read(app, active)
+                if media.title and media.kind is None:
+                    candidate = Candidate(
+                        active.app_id or active.app_name or "",
+                        media.title,
+                        active.content_id,
+                    )
+        self._coordinator.kinds.watch(candidate)
+
+    def _netflix_title(self) -> str | None:
+        """Return the name TMDB knows: the series, not its episode."""
+        item = self._coordinator.data.item
+        if item is None or item.content_type not in {"movie", "tvshow"}:
+            return None
+        return item.title if item.content_type == "movie" else item.series_title
 
     def changed(self) -> bool:
         """Report whether listeners need to publish a new view."""
@@ -108,6 +131,9 @@ class AppleTV:
         if (result := kinds.result(media.title)) is None:
             return replace(view, kind_reason=kinds.status)
         kind, reason = decide(result, active.duration)
+        if kind != "unknown":
+            poster, poster_reason = kinds.poster(media.title, kind)
+            view = replace(view, poster=poster, poster_reason=poster_reason)
         return replace(
             view,
             # TMDB only names the series; the reported title stays untouched.
@@ -122,6 +148,9 @@ class AppleTV:
         if (item := coordinator.data.item) is None:
             return replace(view, kind_reason="no_title")
         kind = item.content_type if item.content_type in {"movie", "tvshow"} else None
+        if title := self._netflix_title():
+            poster, reason = coordinator.kinds.poster(title, kind)
+            view = replace(view, poster=poster, poster_reason=reason)
         return replace(
             view,
             media=Media(item.title, item.series_title, item.season, item.episode),

@@ -386,3 +386,124 @@ async def test_oversized_answer_is_rejected(hass, netflix_http):
     netflix_http[0].append(Response(" " * (2 * 1024 * 1024 + 1)))
     with pytest.raises(TmdbError):
         await TmdbClient(async_get_clientsession(hass), TOKEN).check()
+
+
+def art(row, name="bild"):
+    return {**row, "poster_path": f"/{name}.jpg"}
+
+
+@pytest.mark.parametrize(
+    "answers, kind, expected",
+    [
+        ([found(), found(art(show()))], "tvshow", "found"),
+        ([found(art(movie())), found()], "movie", "found"),
+        # Only the poster of the wanted kind counts.
+        ([found(art(movie())), found()], "tvshow", "no_unique_poster"),
+        # Two exact matches, or a single one without a usable poster.
+        (
+            [found(), found(art(show()), art(show(identifier=3), "anders"))],
+            "tvshow",
+            "no_unique_poster",
+        ),
+        (
+            [found(), found(art(show()), show(identifier=3))],
+            "tvshow",
+            "no_unique_poster",
+        ),
+        ([found(), found(show())], "tvshow", "no_unique_poster"),
+        (
+            [found(), found(show() | {"poster_path": "//fremd.example/bild.jpg"})],
+            "tvshow",
+            "no_unique_poster",
+        ),
+        ([found(), found()], "movie", "no_unique_poster"),
+        # A similar title is not a match.
+        ([found(), found(art(show("Beispiel 2")))], "tvshow", "no_unique_poster"),
+    ],
+)
+async def test_poster_needs_one_exact_match(
+    hass, netflix_http, freezer, lookup, answers, kind, expected
+):
+    queue, calls = netflix_http
+    queue.extend(answers)
+    kinds, entry = await lookup()
+    assert kinds.poster("Beispiel", kind) == (None, "pending")
+    kinds.watch(FILM)
+    await settle(hass, freezer)
+    url = "https://image.tmdb.org/t/p/w780/bild.jpg" if expected == "found" else None
+    assert kinds.poster("Beispiel", kind) == (url, expected)
+    again, _ = await lookup(entry=entry)
+    assert again.poster("Beispiel", kind) == (url, expected)
+    # The searches already contain the posters.
+    assert len(calls) == 2
+
+
+async def test_poster_of_a_shared_and_of_a_shortened_title(
+    hass, netflix_http, freezer, lookup
+):
+    queue, _ = netflix_http
+    queue.extend(
+        [
+            found(art(movie(), "film")),
+            found(art(show(), "serie")),
+            Response('{"runtime": 100}'),
+            Response('{"episode_run_time": [45]}'),
+        ]
+    )
+    kinds, _ = await lookup()
+    kinds.watch(FILM)
+    await settle(hass, freezer)
+    assert kinds.poster("Beispiel", "movie")[0].endswith("/film.jpg")
+    assert kinds.poster("Beispiel", "tvshow")[0].endswith("/serie.jpg")
+    queue.extend([found(), found(), found(art(show("Kurz"))), found()])
+    kinds.watch(Candidate("test.app", "Kurz: Eins", None))
+    await settle(hass, freezer)
+    assert kinds.poster("Kurz: Eins", "tvshow")[1] == "found"
+
+
+async def test_earlier_hit_stays_valid_and_gains_its_poster_once(
+    hass, netflix_http, freezer, lookup
+):
+    queue, calls = netflix_http
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    earlier = Result((100,), (99,), True)
+    await kind_store(hass, entry.entry_id).async_save(
+        {
+            "titles": {
+                f"{hass.config.language}|beispiel": {
+                    "movies": [100],
+                    "shows": [99],
+                    "short": False,
+                    "episodes": True,
+                    "content": ["test.app", "1"],
+                    "checked_at": dt_util.utcnow().isoformat(),
+                }
+            }
+        }
+    )
+    freezer.tick(1)
+    kinds, _ = await lookup(entry=entry)
+    queue.append(Response(status=503))
+    kinds.watch(FILM)
+    await settle(hass, freezer)
+    # A failed search loses nothing.
+    assert kinds.result("Beispiel") == earlier
+    assert kinds.poster("Beispiel", "tvshow") == (None, "lookup_failed")
+    queue.extend(
+        [
+            found(movie()),
+            found(art(show())),
+            Response('{"runtime": 100}'),
+            Response('{"episode_run_time": [99]}'),
+        ]
+    )
+    await settle(hass, freezer, 301)
+    assert kinds.poster("Beispiel", "tvshow")[1] == "found"
+    # The learned episode change survives the refresh.
+    assert decide(kinds.result("Beispiel"), 6000) == ("tvshow", "episode_change")
+    count = len(calls)
+    kinds.watch(None)
+    kinds.watch(FILM)
+    await settle(hass, freezer)
+    assert len(calls) == count

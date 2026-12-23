@@ -1,4 +1,4 @@
-"""Look up whether a title is a film or a series, at most once per title."""
+"""Look up film or series and the poster of a title, at most once per title."""
 
 import asyncio
 import json
@@ -27,6 +27,8 @@ from .netflix import _retry_after
 _LOGGER = logging.getLogger(__name__)
 
 API = URL("https://api.themoviedb.org/3")
+IMAGES = "https://image.tmdb.org/t/p/w780"
+POSTER = re.compile(r"/[A-Za-z0-9_-]{1,128}\.(?:jpg|png|webp)")
 ATTRIBUTION = (
     "This product uses TMDB and the TMDB APIs but is not endorsed, certified, "
     "or otherwise approved by TMDB."
@@ -74,12 +76,23 @@ class Result:
     shows: tuple[float | None, ...] = ()
     episodes: bool = False
     short: bool = False
+    movie_poster: str | None = None
+    show_poster: str | None = None
 
 
 def short_title(title: str) -> str | None:
     """Return the part before the first subtitle separator."""
     head, *subtitle = SUBTITLE.split(title, maxsplit=1)
     return (head.strip() or None) if subtitle else None
+
+
+def _valid_poster(value: Any) -> str | None:
+    return value if isinstance(value, str) and POSTER.fullmatch(value) else None
+
+
+def _poster(matches: list[dict[str, Any]]) -> str | None:
+    """Several exact matches do not tell which poster is the right one."""
+    return _valid_poster(matches[0].get("poster_path")) if len(matches) == 1 else None
 
 
 def normalize(title: str) -> str:
@@ -167,7 +180,9 @@ class TmdbClient:
         """Raise TmdbAuthError only if TMDB itself rejects the token."""
         await self._get("authentication")
 
-    async def _matches(self, kind: str, title: str, language: str) -> list[int]:
+    async def _matches(
+        self, kind: str, title: str, language: str
+    ) -> list[dict[str, Any]]:
         payload = await self._get(
             f"search/{kind}",
             {"query": title[:256], "language": language, "include_adult": "false"},
@@ -182,7 +197,7 @@ class TmdbClient:
         )
         wanted = normalize(title)
         return [
-            row["id"]
+            row
             for row in rows
             if isinstance(row, dict)
             and type(row.get("id")) is int
@@ -193,11 +208,11 @@ class TmdbClient:
         ]
 
     async def _runtimes(
-        self, kind: str, matches: list[int]
+        self, kind: str, matches: list[dict[str, Any]]
     ) -> tuple[float | None, ...]:
         runtimes: list[float | None] = []
-        for identifier in matches[:MAX_DETAILS]:
-            details = await self._get(f"{kind}/{identifier}")
+        for match in matches[:MAX_DETAILS]:
+            details = await self._get(f"{kind}/{match['id']}")
             values = [details.get("runtime")]
             if kind == "tv":
                 listed = details.get("episode_run_time")
@@ -216,22 +231,27 @@ class TmdbClient:
         """Search films and series; load runtimes only for a shared title."""
         movies = await self._matches("movie", title, language)
         shows = await self._matches("tv", title, language)
+        posters = {"movie_poster": _poster(movies), "show_poster": _poster(shows)}
         if movies and shows:
             return Result(
-                await self._runtimes("movie", movies), await self._runtimes("tv", shows)
+                await self._runtimes("movie", movies),
+                await self._runtimes("tv", shows),
+                **posters,
             )
         if movies or shows:
-            return Result((None,) if movies else (), (None,) if shows else ())
+            return Result(
+                (None,) if movies else (), (None,) if shows else (), **posters
+            )
         return await self._lookup_short(title, language)
 
     async def _lookup_short(self, title: str, language: str) -> Result:
         """A shortened title only ever proves a series without a namesake film."""
         if (
             (short := short_title(title))
-            and await self._matches("tv", short, language)
+            and (shows := await self._matches("tv", short, language))
             and not await self._matches("movie", short, language)
         ):
-            return Result(shows=(None,), short=True)
+            return Result(shows=(None,), short=True, show_poster=_poster(shows))
         return Result()
 
 
@@ -354,7 +374,28 @@ class KindLookup:
             tuple(row["shows"]),
             row.get("episodes") is True,
             row.get("short") is True,
+            *map(_valid_poster, self._posters(row) or (None, None)),
         )
+
+    @staticmethod
+    def _posters(row: dict[str, Any]) -> list[Any] | None:
+        """Return film and series poster; None marks a row from before 0.7.0."""
+        posters = row.get("posters")
+        return posters if isinstance(posters, list) and len(posters) == 2 else None
+
+    def _complete(self, row: dict[str, Any] | None) -> bool:
+        """Earlier hits are still valid, but need one more search for a poster."""
+        return row is not None and (
+            self._posters(row) is not None or not (row["movies"] or row["shows"])
+        )
+
+    def poster(self, title: str, kind: Kind) -> tuple[str | None, str]:
+        """Return the poster for a title whose kind is known, and the reason."""
+        result = self.result(title)
+        if result is None or not self._complete(self._row(title)):
+            return None, self.status
+        path = result.movie_poster if kind == "movie" else result.show_poster
+        return (f"{IMAGES}{path}", "found") if path else (None, "no_unique_poster")
 
     @callback
     def _cancel_timer(self) -> None:
@@ -383,7 +424,8 @@ class KindLookup:
         candidate = self._candidate
         if candidate is None or self._closed:
             return
-        if (row := self._row(candidate.title)) is not None:
+        row = self._row(candidate.title)
+        if row is not None and self._complete(row):
             if self._note_content(row, candidate):
                 self._entry.async_create_background_task(
                     self._hass, self._save(), "Title Resolver TMDB store"
@@ -442,7 +484,13 @@ class KindLookup:
                 "movies": list(result.movies),
                 "shows": list(result.shows),
                 "short": result.short,
+                "posters": [result.movie_poster, result.show_poster],
                 "checked_at": dt_util.utcnow().isoformat(),
+            }
+            # Refreshing an earlier hit must not forget its episode change.
+            before = self._titles.pop(key, {})
+            row |= {
+                name: before[name] for name in ("content", "episodes") if name in before
             }
             self._note_content(row, candidate)
             self._purge()
@@ -456,5 +504,9 @@ class KindLookup:
             return
         self._changed()
         current = self._candidate
-        if current and self._timer is None and self._row(current.title) is None:
+        if (
+            current
+            and self._timer is None
+            and not self._complete(self._row(current.title))
+        ):
             self._settled(dt_util.utcnow())
