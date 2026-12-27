@@ -32,6 +32,7 @@ class View:
     observed_at: datetime | None = None
     poster: str | None = None
     poster_reason: str | None = None
+    tmdb_id: int | None = None
 
 
 class AppleTV:
@@ -141,6 +142,7 @@ class AppleTV:
             kind=kind,
             kind_source="tmdb" if kind != "unknown" else None,
             kind_reason=reason,
+            tmdb_id=kinds.tmdb_id(media.title, kind),
         )
 
     def _netflix(self, view: View) -> View:
@@ -150,7 +152,12 @@ class AppleTV:
         kind = item.content_type if item.content_type in {"movie", "tvshow"} else None
         if title := self._netflix_title():
             poster, reason = coordinator.kinds.poster(title, kind)
-            view = replace(view, poster=poster, poster_reason=reason)
+            view = replace(
+                view,
+                poster=poster,
+                poster_reason=reason,
+                tmdb_id=coordinator.kinds.netflix_id(item),
+            )
         return replace(
             view,
             media=Media(item.title, item.series_title, item.season, item.episode),

@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from yarl import URL
 
 from .apps import Kind
-from .netflix import _retry_after
+from .netflix import Viewing, _retry_after
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +78,16 @@ class Result:
     short: bool = False
     movie_poster: str | None = None
     show_poster: str | None = None
+    movie_id: int | None = None
+    show_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Episode:
+    """Localized episode metadata from one TMDB season."""
+
+    title: str
+    runtime_seconds: int | None
 
 
 def short_title(title: str) -> str | None:
@@ -93,6 +103,14 @@ def _valid_poster(value: Any) -> str | None:
 def _poster(matches: list[dict[str, Any]]) -> str | None:
     """Several exact matches do not tell which poster is the right one."""
     return _valid_poster(matches[0].get("poster_path")) if len(matches) == 1 else None
+
+
+def _valid_id(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
+
+
+def _match_id(matches: list[dict[str, Any]]) -> int | None:
+    return _valid_id(matches[0].get("id")) if len(matches) == 1 else None
 
 
 def normalize(title: str) -> str:
@@ -180,6 +198,34 @@ class TmdbClient:
         """Raise TmdbAuthError only if TMDB itself rejects the token."""
         await self._get("authentication")
 
+    async def season(
+        self, series_id: int, season: int, language: str
+    ) -> dict[int, Episode]:
+        payload = await self._get(
+            f"tv/{series_id}/season/{season}", {"language": language}
+        )
+        rows = payload.get("episodes")
+        if not isinstance(rows, list):
+            raise TmdbError
+        episodes = {}
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or not (
+                number := _valid_id(row.get("episode_number"))
+            ):
+                continue
+            if number in seen:
+                episodes.pop(number, None)
+                continue
+            seen.add(number)
+            runtime = _valid_id(row.get("runtime"))
+            name = row.get("name")
+            episodes[number] = Episode(
+                name.strip() if isinstance(name, str) else "",
+                runtime * 60 if runtime else None,
+            )
+        return episodes
+
     async def _matches(
         self, kind: str, title: str, language: str
     ) -> list[dict[str, Any]]:
@@ -231,16 +277,21 @@ class TmdbClient:
         """Search films and series; load runtimes only for a shared title."""
         movies = await self._matches("movie", title, language)
         shows = await self._matches("tv", title, language)
-        posters = {"movie_poster": _poster(movies), "show_poster": _poster(shows)}
+        metadata = {
+            "movie_poster": _poster(movies),
+            "show_poster": _poster(shows),
+            "movie_id": _match_id(movies),
+            "show_id": _match_id(shows),
+        }
         if movies and shows:
             return Result(
                 await self._runtimes("movie", movies),
                 await self._runtimes("tv", shows),
-                **posters,
+                **metadata,
             )
         if movies or shows:
             return Result(
-                (None,) if movies else (), (None,) if shows else (), **posters
+                (None,) if movies else (), (None,) if shows else (), **metadata
             )
         return await self._lookup_short(title, language)
 
@@ -251,7 +302,12 @@ class TmdbClient:
             and (shows := await self._matches("tv", short, language))
             and not await self._matches("movie", short, language)
         ):
-            return Result(shows=(None,), short=True, show_poster=_poster(shows))
+            return Result(
+                shows=(None,),
+                short=True,
+                show_poster=_poster(shows),
+                show_id=_match_id(shows),
+            )
         return Result()
 
 
@@ -397,6 +453,21 @@ class KindLookup:
         path = result.movie_poster if kind == "movie" else result.show_poster
         return (f"{IMAGES}{path}", "found") if path else (None, "no_unique_poster")
 
+    def tmdb_id(self, title: str, kind: Kind | None) -> int | None:
+        """Return the cached unique identifier for the already resolved kind."""
+        key = {"movie": "movie_id", "tvshow": "show_id"}.get(kind)
+        if key and self._client and (row := self._row(title)):
+            return _valid_id(row.get(key))
+        return None
+
+    def netflix_id(self, item: Viewing) -> int | None:
+        """Netflix provides the kind, and TMDB knows a series by its name."""
+        if item.content_type == "movie":
+            return self.tmdb_id(item.title, "movie")
+        if item.content_type == "tvshow" and item.series_title:
+            return self.tmdb_id(item.series_title, "tvshow")
+        return None
+
     @callback
     def _cancel_timer(self) -> None:
         if self._timer:
@@ -485,6 +556,8 @@ class KindLookup:
                 "shows": list(result.shows),
                 "short": result.short,
                 "posters": [result.movie_poster, result.show_poster],
+                "movie_id": result.movie_id,
+                "show_id": result.show_id,
                 "checked_at": dt_util.utcnow().isoformat(),
             }
             # Refreshing an earlier hit must not forget its episode change.

@@ -7,6 +7,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .const import CONF_COOKIE
 from .coordinator import NetflixCoordinator
+from .insights_runtime import period_store
 from .tmdb import kind_store
 
 type TitleResolverEntry = ConfigEntry[NetflixCoordinator]
@@ -27,9 +28,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TitleResolverEntry) -> b
 
 async def async_unload_entry(hass: HomeAssistant, entry: TitleResolverEntry) -> bool:
     """Unload the platform and stop polling."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    if insights := entry.runtime_data.insights:
+        await insights.async_flush()
+    return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Drop stored lookups together with the setup."""
     await kind_store(hass, entry.entry_id).async_remove()
+    await period_store(hass, entry.entry_id).async_remove()

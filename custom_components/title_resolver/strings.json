@@ -7,6 +7,7 @@
         "data": {
           "reference_entity": "Media player reference",
           "exclusive_profile": "Profile is only used on the selected reference (enables provisional title attribution)",
+          "netflix_insights": "Show likely Netflix interruptions and estimated episodes",
           "menu_poll_seconds": "Netflix menu poll interval (seconds)",
           "playing_poll_seconds": "Playback poll interval (seconds)",
           "hold_seconds": "Hold time after an apparent app change (seconds)",

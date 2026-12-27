@@ -7,6 +7,7 @@
         "data": {
           "reference_entity": "Media-Player-Referenz",
           "exclusive_profile": "Profil wird nur auf der gewählten Referenz genutzt (erlaubt vorläufige Titelzuordnung)",
+          "netflix_insights": "Vermutete Netflix-Unterbrechungen und geschätzte Folgen anzeigen",
           "menu_poll_seconds": "Abrufintervall im Netflix-Menü (Sekunden)",
           "playing_poll_seconds": "Abrufintervall bei Wiedergabe (Sekunden)",
           "hold_seconds": "Haltezeit bei scheinbarem App-Wechsel (Sekunden)",

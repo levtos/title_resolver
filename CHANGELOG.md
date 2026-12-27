@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## 0.8.0
+
+- Nach einem einzelnen Netflix-Abruffehler gibt dieselbe unveränderte Verlaufszeile den gehaltenen Titel wieder frei. Die ursprüngliche Beobachtungszeit bleibt erhalten. (#16)
+- Eindeutige TMDB-Treffer liefern `tmdb_id`, bei Serien die Serienkennung. Die Kennung stammt aus der bestehenden Suche. (#15)
+- Die Netflix-Entität zeigt vermutete Werbung und Pausen, geschätzte Folgen und den Spielzeitvergleich in eigenen Attributen. Die Einstellung ist standardmäßig an. (#17)
+- Die Folgenschätzung zählt ausschließlich gemeldete Netflix-Spielzeit, auch über mehrere Abende. Home Assistant zeichnet den Lesezeichen-Rohwert zur Diagnose auf. (#17)
+
 ## 0.7.0
 
 - `media_player.title_resolver_apple_tv` zeigt bei Netflix jetzt ein Cover. Der Titel kommt wie bisher aus dem Netflix-Verlauf, das Poster dazu von TMDB. Bei Serien ist es das Poster der Serie.

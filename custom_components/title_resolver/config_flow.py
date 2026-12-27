@@ -34,6 +34,7 @@ from .const import (
     CONF_EXCLUSIVE_PROFILE,
     CONF_HOLD,
     CONF_MENU_POLL,
+    CONF_NETFLIX_INSIGHTS,
     CONF_PLAYING_POLL,
     CONF_PROFILE,
     CONF_PROFILE_ID,
@@ -228,6 +229,9 @@ class ReferenceOptions(OptionsFlowWithReload):
                     vol.Optional(CONF_REFERENCE_ENTITY): selector,
                     vol.Optional(
                         CONF_EXCLUSIVE_PROFILE, default=False
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_NETFLIX_INSIGHTS, default=True
                     ): BooleanSelector(),
                     vol.Optional(CONF_MENU_POLL): NumberSelector(
                         NumberSelectorConfig(
