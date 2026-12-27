@@ -42,6 +42,9 @@ async def test_existing_entity_contract_is_identical_with_and_without_insights(
         freezer.move_to(start)
         await report(hass, "off")
         await configure(hass, entry, {CONF_NETFLIX_INSIGHTS: enabled})
+        # A submission with unchanged options can leave the old coordinator running.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
         initial = len(calls)
         queue.append(reply(film(1)))
         snapshots = [await report(hass, "playing", APP)]
@@ -80,6 +83,7 @@ async def test_season_request_and_estimate_use_separate_attributes(
     await configure(hass, entry, {CONF_TMDB_TOKEN: TOKEN})
     runtime = entry.runtime_data
     queue.append(reply(film(1)))
+    start = dt_util.utcnow()
     await report(hass, "playing", APP)
     first = _row()
     queue.extend([reply(first, film(1)), Response("{}")])
@@ -135,8 +139,14 @@ async def test_season_request_and_estimate_use_separate_attributes(
     await report(hass, "off")
     await runtime.insights.async_flush()
     saved = await period_store(hass, entry.entry_id).async_load()
-    assert len(saved) == 2
     assert all(len(period) == 2 for period in saved)
+    assert saved[-2:] == [
+        [start.isoformat(), (start + timedelta(seconds=11)).isoformat()],
+        [
+            (start + timedelta(seconds=31)).isoformat(),
+            (start + timedelta(seconds=80)).isoformat(),
+        ],
+    ]
 
 
 async def test_diagnostics_error_only_removes_diagnostics(
