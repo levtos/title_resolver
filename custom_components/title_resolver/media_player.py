@@ -115,7 +115,7 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         playback_state = self._playback_state
         started = playback.session_started_at
         quality = coordinator.title_quality
-        return {
+        attributes = {
             "provider": NETFLIX,
             "resolver_version": self._version,
             "netflix_session_generation": playback.generation,
@@ -166,6 +166,9 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             if item
             else None,
         }
+        if item and (tmdb_id := coordinator.kinds.netflix_id(item)) is not None:
+            attributes["tmdb_id"] = tmdb_id
+        return attributes
 
 
 class AppleTVPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
@@ -262,7 +265,7 @@ class AppleTVPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         view = self._view
-        return {
+        attributes = {
             "media_kind": view.kind,
             "media_kind_source": view.kind_source,
             "media_kind_reason": view.kind_reason,
@@ -276,3 +279,6 @@ class AppleTVPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
             "reference_entity": self.coordinator.reference,
             "resolver_version": self._version,
         }
+        if view.tmdb_id is not None:
+            attributes["tmdb_id"] = view.tmdb_id
+        return attributes
