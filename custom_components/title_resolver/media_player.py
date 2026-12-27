@@ -45,7 +45,6 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         {
             "candidate_pending",
             "catalog_status",
-            "history_bookmark",
             "history_page_changes",
             "last_successful_poll",
             "retry_in_seconds",
@@ -168,6 +167,8 @@ class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         }
         if item and (tmdb_id := coordinator.kinds.netflix_id(item)) is not None:
             attributes["tmdb_id"] = tmdb_id
+        if coordinator.insights:
+            attributes.update(coordinator.insights.attributes)
         return attributes
 
 

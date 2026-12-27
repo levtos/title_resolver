@@ -82,6 +82,14 @@ class Result:
     show_id: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Episode:
+    """Localized episode metadata from one TMDB season."""
+
+    title: str
+    runtime_seconds: int | None
+
+
 def short_title(title: str) -> str | None:
     """Return the part before the first subtitle separator."""
     head, *subtitle = SUBTITLE.split(title, maxsplit=1)
@@ -189,6 +197,34 @@ class TmdbClient:
     async def check(self) -> None:
         """Raise TmdbAuthError only if TMDB itself rejects the token."""
         await self._get("authentication")
+
+    async def season(
+        self, series_id: int, season: int, language: str
+    ) -> dict[int, Episode]:
+        payload = await self._get(
+            f"tv/{series_id}/season/{season}", {"language": language}
+        )
+        rows = payload.get("episodes")
+        if not isinstance(rows, list):
+            raise TmdbError
+        episodes = {}
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or not (
+                number := _valid_id(row.get("episode_number"))
+            ):
+                continue
+            if number in seen:
+                episodes.pop(number, None)
+                continue
+            seen.add(number)
+            runtime = _valid_id(row.get("runtime"))
+            name = row.get("name")
+            episodes[number] = Episode(
+                name.strip() if isinstance(name, str) else "",
+                runtime * 60 if runtime else None,
+            )
+        return episodes
 
     async def _matches(
         self, kind: str, title: str, language: str

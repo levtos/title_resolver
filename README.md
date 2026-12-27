@@ -37,6 +37,7 @@ Das Apple TV meldet zeitweise eine alte pausierte App, obwohl eine andere läuft
 | `media_artist`, `media_channel` | Kanal, Sendung oder Interpret, bei Live-TV der Sender |
 | `media_kind` | `movie`, `tvshow`, `music`, `other` oder `unknown` |
 | `media_kind_source` | `app`, `netflix` oder `tmdb` |
+| `tmdb_id` | TMDB-Kennung bei einem eindeutigen Treffer, bei Serien die Serienkennung |
 | `media_kind_reason` | Grund, zum Beispiel `episode_pattern`, `ambiguous` oder `too_short` |
 | `held`, `held_since`, `held_until` | Haltezeit |
 | `title_source`, `title_quality`, `observed_at` | Herkunft, Qualität und Zeitpunkt des Titels |
@@ -104,7 +105,24 @@ Unter **Entwicklerwerkzeuge → Zustände → `media_player.title_resolver_netfl
 
 `resolver_version` stammt aus dem von Home Assistant geladenen Manifest. `playback_state` zeigt das lokale Signal unabhängig vom Titel. Die native Entität meldet `playing` und `paused` direkt, `idle` bei lokal erkannter Beendigung und sonst `unknown`. `title_identity` bezeichnet einen Titel als neu beobachtet (`observed`), gehalten (`held`) oder unbekannt. Die Qualitätsdiagnose weist Profilkorrelation als `partial_evidence`, widersprüchliche Beobachtungen als `conflict` und Abruffehler bei vorhandenem Titel als `stale` aus. Die Diagnose einer unveränderten Zeile erneuert `observed_at` nicht.
 
-`history_bookmark` zeigt den numerischen Netflix-Rohwert der ausgewählten Zeile. `history_bookmark_changed_at` ist die HA-Beobachtungszeit eines Unterschieds zwischen zwei verfügbaren Werten für dieselbe Content-ID mit demselben Netflix-Zeitstempel. Sie wird beim Wechsel der Zeile, bei fehlendem Wert, beim Verlassen von Netflix oder beim Neustart zurückgesetzt. Einheit, Zeitpunkt der Netflix-Aktualisierung und Grund für die Änderung bleiben offen. Ein Bookmark kann beim Starten, Pausieren, Spulen, Stoppen oder zeitversetzt geschrieben worden sein.
+Nach einem einzelnen Abruffehler stellt eine erfolgreiche Antwort mit derselben unveränderten Verlaufszeile den gehaltenen Titel in derselben Sitzung wieder her. Echte Widersprüche unterliegen weiter der Unsicherheitsfrist von zehn Minuten.
+
+`history_bookmark` zeigt den numerischen Netflix-Rohwert der ausgewählten Zeile. Ab 0.8.0 zeichnet ihn der Home-Assistant-Recorder auf, sofern die Entität im Recorder enthalten ist. `history_bookmark_changed_at` ist die HA-Beobachtungszeit eines Unterschieds zwischen zwei verfügbaren Werten für dieselbe Content-ID mit demselben Netflix-Zeitstempel. Sie wird beim Wechsel der Zeile, bei fehlendem Wert, beim Verlassen von Netflix oder beim Neustart zurückgesetzt. Einheit, Zeitpunkt der Netflix-Aktualisierung und Grund für die Änderung bleiben offen. Ein Bookmark kann beim Starten, Pausieren, Spulen, Stoppen oder zeitversetzt geschrieben worden sein.
+
+### Vermutete Unterbrechungen und geschätzte Folgen ab 0.8.0
+
+Die Option **Vermutete Netflix-Unterbrechungen und geschätzte Folgen anzeigen** ist standardmäßig aktiv. Du kannst sie unter **Konfigurieren** abschalten. Die bestehende Einrichtung und das vorhandene TMDB-Token gelten weiter. Die TMDB-Kennung erscheint bei Netflix auch an der Netflix-Entität. Bereits gespeicherte TMDB-Treffer erhalten ihre Kennung beim nächsten regulären Nachschlagen.
+
+| Attribut | Bedeutung |
+|---|---|
+| `interruption`, `interruption_since` | Vermutete Pause (`likely_pause`), vermutete Werbung (`likely_ad`) oder unklare Unterbrechung (`unclear`) mit Beginn. Eine vermutete Werbung wird nach mehr als 120 Sekunden unklar. |
+| `last_interruption`, `session_ad_seconds` | Art und Dauer der letzten Unterbrechung sowie die Summe abgeschlossener vermuteter Werbeblöcke in der laufenden Sitzung, jeweils in Sekunden. |
+| `estimated_season`, `estimated_episode`, `estimated_title` | Geschätzte laufende Folge. Die Schätzung reicht bis zu drei Folgen derselben Staffel voraus. Netflix-Bestätigungen setzen den Anker neu. |
+| `last_episode_played_seconds`, `last_episode_runtime_seconds` | Gezählt abgespielte Zeit und TMDB-Laufzeit der vorigen Folge, sobald Netflix die nächste Folge bestätigt. |
+
+Der Resolver zählt ausschließlich Zeit mit Netflix im Zustand `playing` ab dem Netflix-Zeitstempel `history_date`. Er speichert dafür lokal Zeiträume für bis zu 14 Tage. So kann er eine Folge auch dann über mehrere Abende zusammenzählen, wenn ihr Verlaufseintrag verspätet erscheint. Bei einem neuen Start derselben Folge zählt die bisherige Spielzeit mit, sofern sie unter 90 Prozent der Laufzeit lag. TMDB liefert Laufzeiten und Namen mit einer zwischengespeicherten Abfrage je Staffel. Nach einem Neustart beginnt die Schätzung wieder mit der nächsten Netflix-Bestätigung.
+
+Die Felder `media_title`, `media_season` und `media_episode` verwenden weiterhin bestätigte Netflix-Daten. Eine Schätzung gilt nie als gesehene Folge. Das Lesezeichen bleibt ein Diagnosewert.
 
 ## Staffel und Episode
 

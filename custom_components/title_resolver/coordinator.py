@@ -33,6 +33,7 @@ from .const import (
     CONF_EXCLUSIVE_PROFILE,
     CONF_HOLD,
     CONF_MENU_POLL,
+    CONF_NETFLIX_INSIGHTS,
     CONF_PLAYING_POLL,
     CONF_PROFILE_ID,
     CONF_REFERENCE_ENTITY,
@@ -42,6 +43,7 @@ from .const import (
     DEFAULT_PLAYING_POLL,
     DOMAIN,
 )
+from .insights_runtime import InsightsRuntime
 from .netflix import (
     CatalogMetadata,
     NetflixAuthError,
@@ -123,6 +125,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             hass, entry, entry.options.get(CONF_TMDB_TOKEN), self._kind_changed
         )
         self.apple_tv = AppleTV(self, hold)
+        self.insights: InsightsRuntime | None = None
         self.poll_error: str | None = None
         self.discarded_responses = 0
         self._timer: asyncio.TimerHandle | None = None
@@ -171,6 +174,18 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._entry.async_on_unload(
                 self.hass.async_add_shutdown_job(HassJob(self._save_restart_candidate))
             )
+        if self._entry.options.get(CONF_NETFLIX_INSIGHTS, True):
+            try:
+                self.insights = InsightsRuntime(
+                    self.hass,
+                    self._entry,
+                    self.kinds.netflix_id,
+                    super().async_update_listeners,
+                )
+                self.insights.start()
+            except Exception:
+                self.insights = None
+                _LOGGER.warning("Netflix playback diagnostics could not be started")
         self._entry.async_on_unload(
             async_track_state_change_event(
                 self.hass, self.reference, self._reference_changed
@@ -253,6 +268,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._cancel_timer()
         self._cancel_hold_timer()
         self.kinds.async_stop()
+        if self.insights:
+            self.insights.stop()
         for task in (self._poll, self._catalog):
             if task:
                 task.cancel()
@@ -276,6 +293,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     @callback
     def _kind_changed(self) -> None:
         if not self._closed:
+            if self.insights:
+                self.insights.update(dt_util.utcnow())
             self.apple_tv.changed()
             self.async_update_listeners()
 
@@ -302,6 +321,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         signal = Signal.read(state.state, state.attributes) if state else Signal()
         self.apple_tv.feed(signal, now)
         updated = self._update_netflix(state, signal, now)
+        if self.insights:
+            self.insights.update(now, signal=signal, boundary=self._boundary)
         self._cancel_hold_timer()
         deadlines = [
             hold.until
@@ -532,6 +553,14 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             # apart from an old one. This response can still not confirm a title.
             started_playing = False
         self.playback.observe(item, now, started_playing=started_playing)
+        if self.insights:
+            self.insights.update(
+                now,
+                page=self.playback.history_item,
+                confirmed=self.playback.visible
+                if self.playback.identity == "observed"
+                else None,
+            )
         if not self.holding:
             self._recheck_restart_candidate(self.playback.history_item, now)
         visible = self.playback.visible
