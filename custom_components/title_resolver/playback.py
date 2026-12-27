@@ -98,6 +98,7 @@ class Playback:
         self.has_history_response = False
         self.pending: Pending | None = None
         self._uncertain_since: datetime | None = None
+        self._request_recovery: tuple[Bookmarks, str] | None = None
         self.title_evidence: str | None = None
         self.identity = "unknown"
         self.reason = "input_unknown"
@@ -127,6 +128,7 @@ class Playback:
         if phase == "stopped":
             self.pending = None
             self._uncertain_since = None
+            self._request_recovery = None
         if "outside" in (previous, phase):
             self.generation += 1
             self._reset()
@@ -178,6 +180,13 @@ class Playback:
 
     def gap(self, now: datetime, decision: str) -> None:
         """Break comparison across missing data without refreshing a held item."""
+        self._request_recovery = (
+            (_bookmarks(self.snapshot), self.reason)
+            if decision == "request_failed"
+            and self.visible
+            and self.reason in {"partial_evidence", "input_restored"}
+            else None
+        )
         self.pending = None
         self._entry_baseline = None
         self.snapshot = ()
@@ -191,6 +200,22 @@ class Playback:
             self._uncertain(now, "stale")
         self.decision = decision
         self.expire(now)
+
+    def _recover_request(self, key: RowKey, current: Bookmarks, row_count: int) -> None:
+        recovery, self._request_recovery = self._request_recovery, None
+        if not recovery or not self.item:
+            return
+        previous, reason = recovery
+        if (
+            key == (self.item.content_id, self.item.history_time)
+            and key in previous
+            and current[key] == previous[key]
+            and len(current) == row_count
+            and not _progress(previous, current)
+        ):
+            self._uncertain_since = None
+            self.suppressed = False
+            self.reason = reason
 
     def observe(
         self, candidate: Viewing | None, now: datetime, *, started_playing: bool = True
@@ -265,6 +290,7 @@ class Playback:
         latest = self.latest or self.empty_baseline_at
         self.latest = max(candidate.history_time, self.latest or candidate.history_time)
         if not previous and self.empty_baseline_at is None:
+            self._recover_request(key, current, len(page))
             self._compare_entry(current, key, len(page), now)
             if self.pending is None or self.phase != "playing":
                 return
