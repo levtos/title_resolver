@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## 0.12.0
+
+- Netflix ist jetzt freiwillig. Bei der Einrichtung wählst du mit oder ohne Netflix, ohne wird kein Cookie abgefragt. (#24)
+- Netflix rüstest du unter **Neu konfigurieren** nach, erneuerst dort die Sitzung oder entfernst es wieder.
+- Ohne Netflix gibt es keine Netflix-Entität, keine Verlaufsabfragen und keine Aufforderung zur Neuanmeldung. Apple TV und Live-TV laufen weiter, nur Netflix-Titel fehlen.
+- Für bestehende Einrichtungen ändert sich nichts.
+
 ## 0.11.0
 
 - **Neu: Mit TMDB-Token gehen jetzt auch Titel aus Live-TV an TMDB**, einmal je Titel. Bisher wurden sie nie gesendet. Ohne Token bleibt alles wie in 0.10.0. (#23)

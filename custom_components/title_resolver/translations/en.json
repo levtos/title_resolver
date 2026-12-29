@@ -29,6 +29,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Set up Title Resolver",
+        "description": "Apple TV and Live-TV work without Netflix. You can add Netflix later under Reconfigure.",
+        "menu_options": {
+          "netflix": "With Netflix (needs the Cookie header)",
+          "without_netflix": "Without Netflix"
+        }
+      },
+      "netflix": {
         "title": "Connect your Netflix session",
         "description": "Sign in on [Netflix](https://www.netflix.com/login), select your profile and open Viewing activity. Paste the Netflix request’s Cookie header here. Title Resolver verifies the session from Home Assistant before saving it.",
         "data": {
@@ -38,6 +46,17 @@
       "profile": {
         "title": "Confirm the Netflix profile",
         "description": "Netflix authenticated the profile **{profile}**. Confirm that this is the viewing history you want to use."
+      },
+      "reconfigure": {
+        "title": "Netflix",
+        "menu_options": {
+          "netflix": "Renew the Netflix session",
+          "remove_netflix": "Remove Netflix"
+        }
+      },
+      "remove_netflix": {
+        "title": "Remove Netflix",
+        "description": "Deletes the stored cookie, the Netflix entity and the Netflix options. Apple TV and Live-TV stay."
       },
       "reauth_confirm": {
         "title": "Renew your Netflix session",
@@ -55,8 +74,10 @@
       "rate_limited": "Netflix is temporarily limiting requests. Wait a few minutes before trying again."
     },
     "abort": {
-      "already_configured": "A Netflix profile is already configured.",
-      "wrong_profile": "The session belongs to a different Netflix profile. Select the previously configured profile and start reauthentication again."
+      "already_configured": "Title Resolver is already set up.",
+      "wrong_profile": "The session belongs to a different Netflix profile. Select the previously configured profile and start reauthentication again.",
+      "reauth_successful": "The Netflix session was renewed.",
+      "reconfigure_successful": "Saved."
     }
   }
 }

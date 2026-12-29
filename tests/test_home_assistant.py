@@ -79,6 +79,10 @@ async def _start(hass, value):
     flow = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+    assert flow["menu_options"] == ["netflix", "without_netflix"]
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"next_step_id": "netflix"}
+    )
     return await hass.config_entries.flow.async_configure(
         flow["flow_id"], {CONF_COOKIE: value}
     )

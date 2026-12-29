@@ -10,6 +10,7 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.loader import async_get_integration
@@ -39,7 +40,13 @@ async def async_setup_entry(
 ) -> None:
     integration = await async_get_integration(hass, DOMAIN)
     version = str(integration.version)
-    players = [NetflixPlayer(entry, version), AppleTVPlayer(entry, version)]
+    players = [AppleTVPlayer(entry, version)]
+    if entry.runtime_data.netflix:
+        players.insert(0, NetflixPlayer(entry, version))
+    else:
+        registry = er.async_get(hass)
+        if old := registry.async_get_entity_id("media_player", DOMAIN, NETFLIX):
+            registry.async_remove(old)
     if television := entry.options.get(CONF_LIVE_TV_ENTITY):
         source = LiveTV(hass, entry, television)
         await source.async_load()
