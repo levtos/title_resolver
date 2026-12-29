@@ -86,7 +86,10 @@ Bei Live-TV ist der Status `playing`, sonst `off`. Dazu kommen `app_id` `com.web
 | Attribut | Bedeutung |
 |---|---|
 | `media_kind` | `tvshow` bei erkannter Folge, sonst `unknown` |
-| `raw_title`, `description` | Titel und Beschreibung, wie der Fernseher sie meldet |
+| `raw_title` | Titel, wie der Fernseher ihn meldet |
+| `description` | Beschreibung aus der Mediathek, sonst die des Fernsehers |
+| `subtitle` | Untertitel oder Folgentitel aus dem ARD-Programm |
+| `metadata_source` | `ARD` oder `ZDF`, wenn Zusatzangaben gefunden wurden |
 | `program_start`, `program_end` | Beginn und Ende der Sendung in UTC |
 | `observed_at` | wann der Resolver die Sendung zuerst gesehen hat |
 | `title_reason` | warum der Titel leer ist, sonst leer |
@@ -99,7 +102,20 @@ Bei Live-TV ist der Status `playing`, sonst `off`. Dazu kommen `app_id` `com.web
 | `no_program` | der Fernseher nennt für den Sender keine Sendung |
 | `request_failed` | die Abfrage ist fehlgeschlagen |
 
+### Bild und Beschreibung ab 0.10.0
+
+| Sender | Quelle | Bild |
+|---|---|---|
+| Das Erste, WDR | öffentliches ARD-Programm (`programm-api.ard.de`) | fast immer |
+| ZDF | Schnittstelle der ZDF-App (`zdf-prod-futura.zdf.de`) | nicht bei Nachrichten und manchen Wiederholungen |
+
+Der Resolver ordnet eine Sendung über Sender, Startzeit (höchstens zehn Minuten Abweichung) und Titel zu. Gibt es mehrere passende, etwa bei regionalen Fassungen, lässt er die Angaben weg. Er sendet nur Datum und Sender, liest ein Tagesprogramm frühestens nach einer Stunde neu (nach einem fehlenden Treffer nach 15, nach einem Fehler nach 5 Minuten) und ändert die Angaben vom Fernseher nicht. Beide Quellen sind nicht offiziell zugesichert. Bilder und Texte gehören den Sendern.
+
+Bei allen Sendern liefern `media_duration`, `media_position` und `media_position_updated_at` den Fortschritt aus Beginn und Ende.
+
 ### Abfragen
+
+Meldet der Fernseher einen neuen Sendernamen, fragt der Resolver sofort und verwirft Antworten zum alten Sender. Der Fernseher meldet den Namen nicht zu jeder Zeit, deshalb bleiben die regelmäßigen Abfragen.
 
 Der Resolver fragt nur, solange der Fernseher eingeschaltet ist und Live-TV zeigt: sofort beim Wechsel, danach alle 30 Sekunden und kurz nach dem gemeldeten Ende. Als eingeschaltet gelten `on`, `playing`, `paused` und `idle`. Er nutzt `webostv.command` mit `tv/getCurrentChannel` und `tv/getChannelCurrentProgramInfo`, nie zwei Abfragen gleichzeitig und jede mit zehn Sekunden Zeitlimit. Schaltest du zwischen beiden um, verwirft er die Antwort und fragt kurz danach erneut. Nach einem Abruffehler bleibt der letzte Titel höchstens bis zum gemeldeten Ende. Titel aus Live-TV werden nicht an TMDB gesendet.
 

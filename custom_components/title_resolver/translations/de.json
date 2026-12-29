@@ -16,7 +16,7 @@
           "remove_tmdb_token": "Gespeichertes TMDB-Token entfernen"
         },
         "data_description": {
-          "live_tv_entity": "Freiwillig. Wähle deinen LG-Fernseher mit webOS. Eine eigene Entität zeigt dann die laufende Sendung. Diese Titel werden nie an TMDB gesendet."
+          "live_tv_entity": "Freiwillig. Wähle deinen LG-Fernseher mit webOS. Eine eigene Entität zeigt dann die laufende Sendung. Diese Titel werden nie an TMDB gesendet. Für Das Erste, WDR und ZDF holt er Bild und Beschreibung bei ARD und ZDF und sendet dafür nur Datum und Sender."
         }
       }
     },

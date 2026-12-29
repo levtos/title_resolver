@@ -1,5 +1,6 @@
 """Read-only players for the cleaned Apple TV, Netflix and the TV's Live-TV."""
 
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -332,6 +333,36 @@ class LiveTVPlayer(MediaPlayerEntity):
         return self._source.broadcast.title
 
     @property
+    def media_image_url(self) -> str | None:
+        """Home Assistant loads the picture itself and serves it to clients."""
+        programme = self._source.programme
+        return programme.image if programme else None
+
+    @property
+    def media_duration(self) -> int | None:
+        start, end = self._source.broadcast.start, self._source.broadcast.end
+        if not start or not end or end <= start:
+            return None
+        return int((end - start).total_seconds())
+
+    @property
+    def media_position(self) -> int | None:
+        """Position when the broadcast was first seen; clients count on from it."""
+        start, seen = self._source.broadcast.start, self.media_position_updated_at
+        if not start or not seen:
+            return None
+        return min(max(int((seen - start).total_seconds()), 0), self.media_duration)
+
+    @property
+    def media_position_updated_at(self) -> datetime | None:
+        return self._source.broadcast.observed_at if self.media_duration else None
+
+    @property
+    def attribution(self) -> str | None:
+        programme = self._source.programme
+        return f"Bild und Text: {programme.source}" if programme else None
+
+    @property
     def media_series_title(self) -> str | None:
         return self._source.broadcast.series
 
@@ -350,12 +381,17 @@ class LiveTVPlayer(MediaPlayerEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         broadcast = self._source.broadcast
+        programme = self._source.programme
         start, end = broadcast.start, broadcast.end
         observed = broadcast.observed_at
         return {
             "media_kind": "tvshow" if broadcast.series else "unknown",
             "raw_title": broadcast.raw_title,
-            "description": broadcast.description,
+            "subtitle": programme.subtitle if programme else None,
+            # The guide usually says more than the TV does.
+            "description": (programme and programme.description)
+            or broadcast.description,
+            "metadata_source": programme.source if programme else None,
             "program_start": start.isoformat() if start else None,
             "program_end": end.isoformat() if end else None,
             "observed_at": observed.isoformat() if observed else None,

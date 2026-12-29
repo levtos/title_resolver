@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## 0.10.0
+
+- Schaltest du um, zeigt Live-TV die neue Sendung sofort, sobald dein Fernseher den Sender meldet. Die Abfrage alle 30 Sekunden bleibt als Rückfall. (#21)
+- Bei Das Erste, WDR und ZDF kommen Bild und Beschreibung dazu, bei Das Erste und WDR auch der Untertitel. Beim ZDF haben Nachrichten und manche Wiederholungen kein Bild.
+- Live-TV hat jetzt Dauer und Position, damit Dashboards einen Fortschrittsbalken zeigen können.
+- An ARD und ZDF gehen nur Datum und Sender. Fällt eine der Quellen aus, fehlen nur Bild und Zusatztext.
+
 ## 0.9.0
 
 - Neu ist `media_player.title_resolver_live_tv`. Die Entität zeigt, welche Sendung dein LG-Fernseher bei Live-TV gerade zeigt. Wähle den Fernseher dafür unter **Konfigurieren** aus. Ohne Auswahl ändert sich nichts. (#19)
