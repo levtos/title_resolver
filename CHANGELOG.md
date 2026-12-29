@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## 0.9.0
+
+- Neu ist `media_player.title_resolver_live_tv`. Die Entität zeigt, welche Sendung dein LG-Fernseher bei Live-TV gerade zeigt. Wähle den Fernseher dafür unter **Konfigurieren** aus. Ohne Auswahl ändert sich nichts. (#19)
+- Endet ein Titel mit einer Zahl in Klammern, ist das eine Folge: Die Sendung steht als Serie da, die Folge darunter. Bei Sendungen ab 70 Minuten gilt eine Jahreszahl nicht als Folge.
+- Der Resolver fragt den Fernseher nur während Live-TV, beim Wechsel sofort, danach alle 30 Sekunden und kurz nach dem Ende der Sendung.
+- Titel aus Live-TV werden nicht an TMDB gesendet. Apple TV und Netflix arbeiten wie bisher.
+
 ## 0.8.0
 
 - Nach einem einzelnen Netflix-Abruffehler gibt dieselbe unveränderte Verlaufszeile den gehaltenen Titel wieder frei. Die ursprüngliche Beobachtungszeit bleibt erhalten. (#16)

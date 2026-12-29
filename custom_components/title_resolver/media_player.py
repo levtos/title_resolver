@@ -1,4 +1,4 @@
-"""Read-only projections of the cleaned Apple TV and its Netflix metadata."""
+"""Read-only players for the cleaned Apple TV, Netflix and the TV's Live-TV."""
 
 from typing import Any
 
@@ -15,8 +15,16 @@ from homeassistant.loader import async_get_integration
 
 from . import TitleResolverEntry
 from .apple_tv import View
-from .const import APPLE_TV, CONF_PROFILE, DOMAIN, NETFLIX
+from .const import (
+    APPLE_TV,
+    CONF_LIVE_TV_ENTITY,
+    CONF_PROFILE,
+    DOMAIN,
+    LIVE_TV,
+    NETFLIX,
+)
 from .coordinator import NetflixCoordinator
+from .live_tv import APP_ID, APP_NAME, LiveTV
 from .netflix import Viewing
 from .playback import reference_playback_state
 from .tmdb import ATTRIBUTION
@@ -29,7 +37,10 @@ async def async_setup_entry(
 ) -> None:
     integration = await async_get_integration(hass, DOMAIN)
     version = str(integration.version)
-    async_add_entities([NetflixPlayer(entry, version), AppleTVPlayer(entry, version)])
+    players = [NetflixPlayer(entry, version), AppleTVPlayer(entry, version)]
+    if television := entry.options.get(CONF_LIVE_TV_ENTITY):
+        players.append(LiveTVPlayer(LiveTV(hass, entry, television), version))
+    async_add_entities(players)
 
 
 class NetflixPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
@@ -283,3 +294,72 @@ class AppleTVPlayer(CoordinatorEntity[NetflixCoordinator], MediaPlayerEntity):
         if view.tmdb_id is not None:
             attributes["tmdb_id"] = view.tmdb_id
         return attributes
+
+
+class LiveTVPlayer(MediaPlayerEntity):
+    """Publish the broadcast on the TV, independent of Netflix and Apple TV."""
+
+    _attr_name = "Title Resolver Live-TV"
+    _attr_has_entity_name = True
+    _attr_suggested_object_id = "title_resolver_live_tv"
+    _attr_unique_id = LIVE_TV
+    _attr_icon = "mdi:television-classic"
+    _attr_supported_features = MediaPlayerEntityFeature(0)
+    _attr_should_poll = False
+
+    def __init__(self, source: LiveTV, version: str) -> None:
+        self._source = source
+        self._version = version
+
+    async def async_added_to_hass(self) -> None:
+        """Ask the TV only while this entity exists."""
+        self.async_on_remove(self._source.async_start(self.async_write_ha_state))
+
+    @property
+    def state(self) -> MediaPlayerState:
+        return MediaPlayerState.PLAYING if self._source.active else MediaPlayerState.OFF
+
+    @property
+    def app_id(self) -> str | None:
+        return APP_ID if self._source.active else None
+
+    @property
+    def app_name(self) -> str | None:
+        return APP_NAME if self._source.active else None
+
+    @property
+    def media_title(self) -> str | None:
+        return self._source.broadcast.title
+
+    @property
+    def media_series_title(self) -> str | None:
+        return self._source.broadcast.series
+
+    @property
+    def media_episode(self) -> int | None:
+        return self._source.broadcast.episode
+
+    @property
+    def media_channel(self) -> str | None:
+        return self._source.broadcast.channel
+
+    @property
+    def media_content_type(self) -> MediaType | None:
+        return MediaType.TVSHOW if self._source.broadcast.series else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        broadcast = self._source.broadcast
+        start, end = broadcast.start, broadcast.end
+        observed = broadcast.observed_at
+        return {
+            "media_kind": "tvshow" if broadcast.series else "unknown",
+            "raw_title": broadcast.raw_title,
+            "description": broadcast.description,
+            "program_start": start.isoformat() if start else None,
+            "program_end": end.isoformat() if end else None,
+            "observed_at": observed.isoformat() if observed else None,
+            "title_reason": broadcast.reason,
+            "reference_entity": self._source.reference,
+            "resolver_version": self._version,
+        }
