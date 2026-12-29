@@ -29,6 +29,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Title Resolver einrichten",
+        "description": "Apple TV und Live-TV laufen auch ohne Netflix. Netflix kannst du später unter Neu konfigurieren nachrüsten.",
+        "menu_options": {
+          "netflix": "Mit Netflix (braucht den Cookie-Header)",
+          "without_netflix": "Ohne Netflix"
+        }
+      },
+      "netflix": {
         "title": "Netflix-Sitzung verbinden",
         "description": "Melde dich bei [Netflix](https://www.netflix.com/login) an, wähle dein Profil und öffne den Titelverlauf. Füge hier den Cookie-Header der Netflix-Anfrage ein. Home Assistant prüft die Sitzung vor dem Speichern.",
         "data": {
@@ -38,6 +46,17 @@
       "profile": {
         "title": "Netflix-Profil bestätigen",
         "description": "Netflix hat das Profil **{profile}** bestätigt. Prüfe, ob du den Titelverlauf dieses Profils verwenden möchtest."
+      },
+      "reconfigure": {
+        "title": "Netflix",
+        "menu_options": {
+          "netflix": "Netflix-Sitzung erneuern",
+          "remove_netflix": "Netflix entfernen"
+        }
+      },
+      "remove_netflix": {
+        "title": "Netflix entfernen",
+        "description": "Löscht den gespeicherten Cookie, die Netflix-Entität und die Netflix-Einstellungen. Apple TV und Live-TV bleiben."
       },
       "reauth_confirm": {
         "title": "Netflix-Sitzung erneuern",
@@ -55,8 +74,10 @@
       "rate_limited": "Netflix begrenzt die Anfragen vorübergehend. Warte einige Minuten, bevor du es erneut versuchst."
     },
     "abort": {
-      "already_configured": "Es ist bereits ein Netflix-Profil eingerichtet.",
-      "wrong_profile": "Die Sitzung gehört zu einem anderen Netflix-Profil. Wähle das bisherige Profil und starte die erneute Anmeldung noch einmal."
+      "already_configured": "Title Resolver ist bereits eingerichtet.",
+      "wrong_profile": "Die Sitzung gehört zu einem anderen Netflix-Profil. Wähle das bisherige Profil und starte die erneute Anmeldung noch einmal.",
+      "reauth_successful": "Die Netflix-Sitzung wurde erneuert.",
+      "reconfigure_successful": "Gespeichert."
     }
   }
 }

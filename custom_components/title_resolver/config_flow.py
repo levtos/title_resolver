@@ -1,4 +1,4 @@
-"""Import a Netflix web session into the Home Assistant config entry."""
+"""Set up with or without a Netflix web session."""
 
 from typing import Any
 
@@ -6,6 +6,7 @@ import voluptuous as vol
 from aiohttp import DummyCookieJar
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -42,6 +43,7 @@ from .const import (
     CONF_REFERENCE_ENTITY,
     CONF_REMOVE_TMDB_TOKEN,
     CONF_TMDB_TOKEN,
+    CONF_USE_NETFLIX,
     DEFAULT_HOLD,
     DEFAULT_MENU_POLL,
     DEFAULT_PLAYING_POLL,
@@ -59,9 +61,18 @@ from .netflix import (
 )
 from .tmdb import ATTRIBUTION, TOKEN, TmdbAuthError, TmdbClient, TmdbError
 
+TITLE = "Title Resolver"
+# Options that mean nothing without Netflix.
+NETFLIX_OPTIONS = (
+    CONF_EXCLUSIVE_PROFILE,
+    CONF_NETFLIX_INSIGHTS,
+    CONF_MENU_POLL,
+    CONF_PLAYING_POLL,
+)
+
 
 class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
-    """Validate the session and confirm its Netflix profile."""
+    """Set up once; Netflix is a choice, not a requirement."""
 
     VERSION = 1
 
@@ -77,10 +88,57 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
         self,
         user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Start the single-profile setup."""
+        """Ask first whether Netflix is wanted at all."""
         await self.async_set_unique_id(NETFLIX)
         self._abort_if_unique_id_configured()
-        return await self._async_session_form("user", user_input)
+        return self.async_show_menu(
+            step_id="user", menu_options=["netflix", "without_netflix"]
+        )
+
+    async def async_step_netflix(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Read the session for a new setup, a later addition or a renewal."""
+        return await self._async_session_form("netflix", user_input)
+
+    async def async_step_without_netflix(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(title=TITLE, data={CONF_USE_NETFLIX: False})
+
+    async def async_step_reconfigure(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Add Netflix, or renew or remove it."""
+        if not self._get_reconfigure_entry().data.get(CONF_USE_NETFLIX, True):
+            return await self.async_step_netflix()
+        return self.async_show_menu(
+            step_id="reconfigure", menu_options=["netflix", "remove_netflix"]
+        )
+
+    async def async_step_remove_netflix(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        if user_input is None:
+            return self.async_show_form(
+                step_id="remove_netflix", data_schema=vol.Schema({})
+            )
+        entry = self._get_reconfigure_entry()
+        return self.async_update_reload_and_abort(
+            entry,
+            title=TITLE,
+            data={CONF_USE_NETFLIX: False},
+            options={
+                key: value
+                for key, value in entry.options.items()
+                if key not in NETFLIX_OPTIONS
+            },
+        )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         """Renew the stored Netflix cookies through Home Assistant."""
@@ -111,8 +169,8 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
                 client = NetflixClient(session, cookie)
                 try:
                     profile = await client.profile()
-                    if self.source == SOURCE_REAUTH:
-                        expected = self._get_reauth_entry().data.get(CONF_PROFILE_ID)
+                    if entry := self._renewed_entry():
+                        expected = entry.data.get(CONF_PROFILE_ID)
                         if expected is not None and expected != profile.guid:
                             return self.async_abort(reason="wrong_profile")
                     await client.history(profile.guid)
@@ -125,10 +183,9 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
                 except NetflixError:
                     errors["base"] = "cannot_connect"
                 else:
-                    if self.source == SOURCE_REAUTH:
+                    if entry := self._renewed_entry():
                         return self.async_update_reload_and_abort(
-                            self._get_reauth_entry(),
-                            data=self._entry_data(profile, cookie),
+                            entry, data=self._entry_data(profile, cookie)
                         )
                     self._pending = (profile, cookie)
                     return await self.async_step_profile()
@@ -147,6 +204,16 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    def _renewed_entry(self) -> ConfigEntry | None:
+        """Return the entry whose Netflix session is being replaced."""
+        if self.source == SOURCE_REAUTH:
+            return self._get_reauth_entry()
+        if self.source == SOURCE_RECONFIGURE:
+            entry = self._get_reconfigure_entry()
+            if entry.data.get(CONF_USE_NETFLIX, True):
+                return entry
+        return None
+
     async def async_step_profile(
         self,
         user_input: dict[str, Any] | None = None,
@@ -155,12 +222,16 @@ class TitleResolverFlow(ConfigFlow, domain=DOMAIN):
         assert self._pending is not None
         profile, cookie = self._pending
         if user_input is not None:
+            title = f"Title Resolver Netflix ({profile.name})"
+            data = self._entry_data(profile, cookie)
+            if self.source == SOURCE_RECONFIGURE:
+                self._pending = None
+                return self.async_update_reload_and_abort(
+                    self._get_reconfigure_entry(), title=title, data=data
+                )
             self._abort_if_unique_id_configured()
             self._pending = None
-            return self.async_create_entry(
-                title=f"Title Resolver Netflix ({profile.name})",
-                data=self._entry_data(profile, cookie),
-            )
+            return self.async_create_entry(title=title, data=data)
         return self.async_show_form(
             step_id="profile",
             data_schema=vol.Schema({}),
@@ -196,6 +267,7 @@ class ReferenceOptions(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         errors = {}
         registry = er.async_get(self.hass)
+        netflix = self.config_entry.data.get(CONF_USE_NETFLIX, True)
         if user_input is not None:
             reference = user_input.get(CONF_REFERENCE_ENTITY)
             registered = registry.async_get(reference) if reference else None
@@ -281,6 +353,14 @@ class ReferenceOptions(OptionsFlowWithReload):
                 },
             },
         )
+        if not netflix:
+            schema = vol.Schema(
+                {
+                    key: value
+                    for key, value in schema.schema.items()
+                    if key.schema not in NETFLIX_OPTIONS
+                }
+            )
         return self.async_show_form(
             step_id="init",
             data_schema=schema,

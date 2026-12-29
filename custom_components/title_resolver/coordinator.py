@@ -38,6 +38,7 @@ from .const import (
     CONF_PROFILE_ID,
     CONF_REFERENCE_ENTITY,
     CONF_TMDB_TOKEN,
+    CONF_USE_NETFLIX,
     DEFAULT_HOLD,
     DEFAULT_MENU_POLL,
     DEFAULT_PLAYING_POLL,
@@ -90,6 +91,10 @@ class CachedMetadata:
     until: float
 
 
+def restart_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, str]]:
+    return Store(hass, 1, f"title_resolver.restart.{entry_id}", atomic_writes=True)
+
+
 class NetflixCoordinator(DataUpdateCoordinator[Observation]):
     """Track a foreground session and discard responses from previous sessions."""
 
@@ -101,17 +106,26 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             name="Netflix viewing history",
             always_update=False,
         )
-        session = async_create_clientsession(hass, cookie_jar=DummyCookieJar())
         self._entry = entry
-        self._client = NetflixClient(session, entry.data[CONF_COOKIE])
-        self._profile_id = entry.data[CONF_PROFILE_ID]
+        # Without Netflix the coordinator only serves the Apple TV.
+        self.netflix = entry.data.get(CONF_USE_NETFLIX, True)
+        self._client = (
+            NetflixClient(
+                async_create_clientsession(hass, cookie_jar=DummyCookieJar()),
+                entry.data[CONF_COOKIE],
+            )
+            if self.netflix
+            else None
+        )
+        self._profile_id = entry.data.get(CONF_PROFILE_ID)
         self.reference = entry.options.get(CONF_REFERENCE_ENTITY)
         self.menu_interval = int(entry.options.get(CONF_MENU_POLL, DEFAULT_MENU_POLL))
         self.playing_interval = int(
             entry.options.get(CONF_PLAYING_POLL, DEFAULT_PLAYING_POLL)
         )
         self.playback = Playback(
-            exclusive_profile=entry.options.get(CONF_EXCLUSIVE_PROFILE, False)
+            exclusive_profile=self.netflix
+            and entry.options.get(CONF_EXCLUSIVE_PROFILE, False)
         )
         self.data = Observation(None)
         self.reference_state = "unknown"
@@ -139,9 +153,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
         self._failures = 0
         self._auth_failed = False
         self._closed = False
-        self._restart_store = Store[dict[str, str]](
-            hass, 1, f"title_resolver.restart.{entry.entry_id}", atomic_writes=True
-        )
+        self._restart_store = restart_store(hass, entry.entry_id)
         self._restart_candidate: dict[str, str] | None = None
 
     @property
@@ -174,7 +186,7 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._entry.async_on_unload(
                 self.hass.async_add_shutdown_job(HassJob(self._save_restart_candidate))
             )
-        if self._entry.options.get(CONF_NETFLIX_INSIGHTS, True):
+        if self.netflix and self._entry.options.get(CONF_NETFLIX_INSIGHTS, True):
             try:
                 self.insights = InsightsRuntime(
                     self.hass,
@@ -445,6 +457,8 @@ class NetflixCoordinator(DataUpdateCoordinator[Observation]):
             self._timer = None
 
     def _should_poll(self) -> bool:
+        if not self.netflix:
+            return False
         return not (self._closed or self._auth_failed or self.holding) and (
             self.playback.phase in {"playing", "ambiguous", "stopped"}
             or self.playback.phase == "paused"

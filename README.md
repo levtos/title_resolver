@@ -1,11 +1,11 @@
 # Title Resolver
 
-Home-Assistant-Custom-Integration, die das rohe Apple TV bereinigt und eine eindeutige Quelle für App, Status, Titel, Folge und Medienart liefert. Netflix-Titel kommen aus dem Titelverlauf des gewählten Profils. Auf Wunsch meldet eine eigene Entität, welche Sendung der LG-Fernseher bei Live-TV zeigt.
+Home-Assistant-Custom-Integration, die das rohe Apple TV bereinigt und eine eindeutige Quelle für App, Status, Titel, Folge und Medienart liefert. Netflix ist freiwillig; mit Netflix kommen dessen Titel aus dem Titelverlauf des gewählten Profils. Auf Wunsch meldet eine eigene Entität, welche Sendung der LG-Fernseher bei Live-TV zeigt.
 
 | Entität | Inhalt |
 |---|---|
 | `media_player.title_resolver_apple_tv` | alle Apple-TV-Apps, bereinigt |
-| `media_player.title_resolver_netflix` | Netflix mit ausführlicher Diagnose |
+| `media_player.title_resolver_netflix` | Netflix mit ausführlicher Diagnose, nur mit eingerichtetem Netflix |
 | `media_player.title_resolver_live_tv` | laufende Sendung bei Live-TV auf dem LG-Fernseher, nur mit ausgewähltem Fernseher |
 
 ## Installation
@@ -17,9 +17,21 @@ Home Assistant ab **2026.10.4**.
 
 Starte Home Assistant anschließend neu. Bei einer Neuinstallation öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen** und suche nach **Title Resolver**. Ein vorhandener Integrationseintrag verwendet seine gespeicherte Netflix-Sitzung weiter.
 
+## Mit oder ohne Netflix ab 0.12.0
+
+Beim Hinzufügen fragt Home Assistant zuerst **Mit Netflix** oder **Ohne Netflix**. Ohne Netflix brauchst du keinen Cookie. Danach wählst du unter **Konfigurieren** dein Apple TV und auf Wunsch den Fernseher für Live-TV.
+
+Ohne Netflix gibt es keine Netflix-Entität, keine Verlaufsabfragen und keine Aufforderung zur Neuanmeldung. Die Netflix-Optionen sind ausgeblendet. Läuft Netflix auf dem Apple TV, zeigt die Apple-TV-Entität App und Status ohne Titel.
+
+Ändern kannst du das jederzeit: **Einstellungen → Geräte & Dienste → Title Resolver → ⋮ → Neu konfigurieren**.
+
+- **Nachrüsten:** Cookie-Header einfügen und Profil bestätigen. Ein exklusiv genutztes Profil gibst du danach unter **Konfigurieren** frei.
+- **Sitzung erneuern:** derselbe Weg, mit demselben Profil.
+- **Entfernen:** Löscht den gespeicherten Cookie, die Netflix-Entität, die Netflix-Optionen und die lokal gemerkten Wiedergabezeiten. Eigene Namen oder Symbole der Netflix-Entität gehen dabei verloren.
+
 ## Netflix-Sitzung einrichten
 
-1. Öffne über den Einrichtungsdialog die [originale Netflix-Anmeldeseite](https://www.netflix.com/login). Melde dich an, wähle das gewünschte Profil und öffne dessen [Titelverlauf](https://www.netflix.com/viewingactivity).
+1. Wähle **Mit Netflix** und öffne über den Einrichtungsdialog die [originale Netflix-Anmeldeseite](https://www.netflix.com/login). Melde dich an, wähle das gewünschte Profil und öffne dessen [Titelverlauf](https://www.netflix.com/viewingactivity).
 2. Öffne die Entwicklerwerkzeuge im Browser und gehe zu **Netzwerk**. Lade den Titelverlauf neu und wähle die Dokumentanfrage an `www.netflix.com` mit dem Pfad `/settings/viewed` oder `/viewingactivity`. Unter **Anfrage-Header** findest du `Cookie`. Kopiere dessen Wert.
 3. Füge den Wert ausschließlich im Passwortfeld des Home-Assistant-Dialogs ein. Home Assistant überprüft den Sitzungs-Cookie und liest testweise den Titelverlauf. Bestätige anschließend das von Netflix gemeldete Profil.
 

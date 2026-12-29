@@ -5,8 +5,8 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
-from .const import CONF_COOKIE
-from .coordinator import NetflixCoordinator
+from .const import CONF_COOKIE, CONF_USE_NETFLIX
+from .coordinator import NetflixCoordinator, restart_store
 from .insights_runtime import period_store
 from .live_tmdb import async_remove_stores
 from .tmdb import kind_store
@@ -18,7 +18,11 @@ PLATFORMS = (Platform.MEDIA_PLAYER,)
 
 async def async_setup_entry(hass: HomeAssistant, entry: TitleResolverEntry) -> bool:
     """Start polling and forward the metadata-only entity."""
-    if CONF_COOKIE not in entry.data:
+    if not entry.data.get(CONF_USE_NETFLIX, True):
+        # Nothing of an earlier Netflix setup is kept.
+        await period_store(hass, entry.entry_id).async_remove()
+        await restart_store(hass, entry.entry_id).async_remove()
+    elif CONF_COOKIE not in entry.data:
         raise ConfigEntryAuthFailed("A Netflix web session must be configured")
     coordinator = NetflixCoordinator(hass, entry)
     entry.runtime_data = coordinator
