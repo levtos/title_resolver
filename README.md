@@ -1,11 +1,12 @@
 # Title Resolver
 
-Home-Assistant-Custom-Integration, die das rohe Apple TV bereinigt und eine eindeutige Quelle für App, Status, Titel, Folge und Medienart liefert. Netflix-Titel kommen aus dem Titelverlauf des gewählten Profils.
+Home-Assistant-Custom-Integration, die das rohe Apple TV bereinigt und eine eindeutige Quelle für App, Status, Titel, Folge und Medienart liefert. Netflix-Titel kommen aus dem Titelverlauf des gewählten Profils. Auf Wunsch meldet eine eigene Entität, welche Sendung der LG-Fernseher bei Live-TV zeigt.
 
 | Entität | Inhalt |
 |---|---|
 | `media_player.title_resolver_apple_tv` | alle Apple-TV-Apps, bereinigt |
 | `media_player.title_resolver_netflix` | Netflix mit ausführlicher Diagnose |
+| `media_player.title_resolver_live_tv` | laufende Sendung bei Live-TV auf dem LG-Fernseher, nur mit ausgewähltem Fernseher |
 
 ## Installation
 
@@ -61,6 +62,46 @@ Home Assistant speichert das Token wie den Netflix-Cookie im Klartext in seinen 
 <a href="https://www.themoviedb.org"><img src="https://upload.wikimedia.org/wikipedia/commons/8/89/Tmdb.new.logo.svg" alt="TMDB" width="120"></a>
 
 This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+
+## Live-TV vom LG-Fernseher ab 0.9.0
+
+### Einrichtung
+
+Du brauchst die Home-Assistant-Integration [LG webOS TV](https://www.home-assistant.io/integrations/webostv/). Öffne **Einstellungen → Geräte & Dienste → Title Resolver → Konfigurieren** und wähle unter **Fernseher für Live-TV** deinen Fernseher. Die Auswahl ist freiwillig. Entfernst du sie wieder, bleibt die alte Entität als nicht verfügbar stehen, bis du sie löschst.
+
+### Was die Entität zeigt
+
+Die Hierarchie ist **Live-TV → Sendung → Folge**. Live-TV steht dort, wo sonst die App steht. Die Sendung ist die Serie, die Folge liegt darunter. Der Sender ist eine Angabe an der Wiedergabe.
+
+| Fernseher meldet (Beispiel) | `media_series_title` | `media_episode` | `media_title` | `media_kind` |
+|---|---|---|---|---|
+| `Quizabend (1455)` | Quizabend | 1455 | Folge 1455 | `tvshow` |
+| `Abendnachrichten` | leer | leer | Abendnachrichten | `unknown` |
+| `Der Beispielfilm (2019)`, 95 Minuten | leer | leer | Der Beispielfilm (2019) | `unknown` |
+
+Eine Folgennummer ist nur eine Zahl in Klammern am Ende des Titels. Eine Zahl von 1900 bis zum nächsten Kalenderjahr gilt ab 70 Minuten Sendedauer als Jahreszahl. Ist die Dauer unbekannt, bleibt der Titel bei einer solchen Zahl ebenfalls ganz.
+
+Bei Live-TV ist der Status `playing`, sonst `off`. Dazu kommen `app_id` `com.webos.app.livetv`, `app_name` `Live-TV` und `media_channel` mit dem Sender. Home Assistant lässt diese Angaben und die Medienfelder bei `off` weg.
+
+| Attribut | Bedeutung |
+|---|---|
+| `media_kind` | `tvshow` bei erkannter Folge, sonst `unknown` |
+| `raw_title`, `description` | Titel und Beschreibung, wie der Fernseher sie meldet |
+| `program_start`, `program_end` | Beginn und Ende der Sendung in UTC |
+| `observed_at` | wann der Resolver die Sendung zuerst gesehen hat |
+| `title_reason` | warum der Titel leer ist, sonst leer |
+| `reference_entity`, `resolver_version` | gewählter Fernseher und Version |
+
+| `title_reason` | Bedeutung |
+|---|---|
+| `not_live_tv` | der Fernseher ist aus oder zeigt kein Live-TV |
+| `pending` | die erste Antwort steht noch aus |
+| `no_program` | der Fernseher nennt für den Sender keine Sendung |
+| `request_failed` | die Abfrage ist fehlgeschlagen |
+
+### Abfragen
+
+Der Resolver fragt nur, solange der Fernseher eingeschaltet ist und Live-TV zeigt: sofort beim Wechsel, danach alle 30 Sekunden und kurz nach dem gemeldeten Ende. Als eingeschaltet gelten `on`, `playing`, `paused` und `idle`. Er nutzt `webostv.command` mit `tv/getCurrentChannel` und `tv/getChannelCurrentProgramInfo`, nie zwei Abfragen gleichzeitig und jede mit zehn Sekunden Zeitlimit. Schaltest du zwischen beiden um, verwirft er die Antwort und fragt kurz danach erneut. Nach einem Abruffehler bleibt der letzte Titel höchstens bis zum gemeldeten Ende. Titel aus Live-TV werden nicht an TMDB gesendet.
 
 ## Zuverlässigkeit ab 0.5.0
 

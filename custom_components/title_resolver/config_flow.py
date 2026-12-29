@@ -33,6 +33,7 @@ from .const import (
     CONF_COOKIE,
     CONF_EXCLUSIVE_PROFILE,
     CONF_HOLD,
+    CONF_LIVE_TV_ENTITY,
     CONF_MENU_POLL,
     CONF_NETFLIX_INSIGHTS,
     CONF_PLAYING_POLL,
@@ -200,6 +201,10 @@ class ReferenceOptions(OptionsFlowWithReload):
             registered = registry.async_get(reference) if reference else None
             if registered and registered.platform == DOMAIN:
                 errors[CONF_REFERENCE_ENTITY] = "self_reference"
+            if television := user_input.get(CONF_LIVE_TV_ENTITY):
+                registered = registry.async_get(television)
+                if not registered or registered.platform != "webostv":
+                    errors[CONF_LIVE_TV_ENTITY] = "not_webostv"
             data = dict(user_input)
             remove = data.pop(CONF_REMOVE_TMDB_TOKEN, False)
             token = data.pop(CONF_TMDB_TOKEN, "").strip()
@@ -227,6 +232,14 @@ class ReferenceOptions(OptionsFlowWithReload):
             vol.Schema(
                 {
                     vol.Optional(CONF_REFERENCE_ENTITY): selector,
+                    vol.Optional(CONF_LIVE_TV_ENTITY): EntitySelector(
+                        EntitySelectorConfig(
+                            filter={
+                                "domain": "media_player",
+                                "integration": "webostv",
+                            }
+                        )
+                    ),
                     vol.Optional(
                         CONF_EXCLUSIVE_PROFILE, default=False
                     ): BooleanSelector(),

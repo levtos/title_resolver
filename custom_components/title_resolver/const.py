@@ -3,6 +3,8 @@
 DOMAIN = "title_resolver"
 NETFLIX = "netflix"
 APPLE_TV = "apple_tv"
+LIVE_TV = "live_tv"
+CONF_LIVE_TV_ENTITY = "live_tv_entity"
 CONF_COOKIE = "netflix_cookie"
 CONF_PROFILE = "profile"
 CONF_PROFILE_ID = "profile_id"

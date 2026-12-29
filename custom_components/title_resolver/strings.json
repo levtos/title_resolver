@@ -3,9 +3,10 @@
     "step": {
       "init": {
         "title": "Configure playback reference",
-        "description": "Choose the media player entity of your Apple TV. Without a reference, no current titles are shown.\n\nWith an API Read Access Token from [TMDB](https://www.themoviedb.org/settings/api), the resolver also tells films and series apart for apps that do not report it. It also gets a poster for Netflix titles. It sends these titles to TMDB for this. Titles from AirPlay, Photos and stashyTV are never sent. The token is stored in plain text in the Home Assistant configuration.\n\n{tmdb_notice}",
+        "description": "Choose the media player entity of your Apple TV. Without a reference, no current titles are shown.\n\nWith an API Read Access Token from [TMDB](https://www.themoviedb.org/settings/api), the resolver also tells films and series apart for apps that do not report it. It also gets a poster for Netflix titles. It sends these titles to TMDB for this. Titles from AirPlay, Photos, stashyTV and Live-TV are never sent. The token is stored in plain text in the Home Assistant configuration.\n\n{tmdb_notice}",
         "data": {
           "reference_entity": "Media player reference",
+          "live_tv_entity": "TV for Live-TV",
           "exclusive_profile": "Profile is only used on the selected reference (enables provisional title attribution)",
           "netflix_insights": "Show likely Netflix interruptions and estimated episodes",
           "menu_poll_seconds": "Netflix menu poll interval (seconds)",
@@ -13,11 +14,15 @@
           "hold_seconds": "Hold time after an apparent app change (seconds)",
           "tmdb_token": "TMDB API Read Access Token (leave empty to keep the current one)",
           "remove_tmdb_token": "Remove the stored TMDB token"
+        },
+        "data_description": {
+          "live_tv_entity": "Optional. Your LG webOS TV. A separate entity then shows the current broadcast. These titles are never sent to TMDB."
         }
       }
     },
     "error": {
       "self_reference": "Choose a media player from another integration.",
+      "not_webostv": "Choose a media player of the LG webOS TV integration.",
       "invalid_tmdb_token": "TMDB rejected the token. Use the API Read Access Token, not the short API key."
     }
   },
