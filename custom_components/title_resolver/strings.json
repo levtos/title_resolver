@@ -16,13 +16,13 @@
           "remove_tmdb_token": "Remove the stored TMDB token"
         },
         "data_description": {
-          "live_tv_entity": "Optional. Your LG webOS TV. A separate entity then shows the current broadcast. With a TMDB token the title of a broadcast is looked up at TMDB. For Das Erste, WDR and ZDF it gets picture and description from ARD and ZDF, sending only date and channel."
+          "live_tv_entity": "Optional. Your LG webOS TV or your Philips TV. A separate entity then shows the current broadcast. With a TMDB token the title of a broadcast is looked up at TMDB. For Das Erste, WDR and ZDF it gets picture and description from ARD and ZDF, sending only date and channel."
         }
       }
     },
     "error": {
       "self_reference": "Choose a media player from another integration.",
-      "not_webostv": "Choose a media player of the LG webOS TV integration.",
+      "not_webostv": "Choose a media player of the LG webOS TV or Philips TV integration.",
       "invalid_tmdb_token": "TMDB rejected the token. Use the API Read Access Token, not the short API key."
     }
   },
