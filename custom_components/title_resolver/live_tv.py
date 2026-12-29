@@ -24,6 +24,8 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
+from .mediathek import Mediathek, Programme
+
 _LOGGER = logging.getLogger(__name__)
 
 APP_ID = "com.webos.app.livetv"
@@ -115,6 +117,26 @@ class LiveTV:
         self._switched = False
         self._failing = False
         self._closed = False
+        # The channel name the TV entity last reported.
+        self._tv_channel: str | None = None
+        self._mediathek = Mediathek(hass, entry, self._guide_changed)
+
+    @property
+    def programme(self) -> Programme | None:
+        """Return the guide entry of the broadcast that is shown."""
+        shown = self.broadcast
+        return self._mediathek.find(shown.channel, shown.raw_title, shown.start)
+
+    @callback
+    def _watch_guide(self) -> None:
+        shown = self.broadcast
+        self._mediathek.watch(shown.channel, shown.raw_title, shown.start)
+
+    @callback
+    def _guide_changed(self) -> None:
+        if not self._closed and self.active:
+            self._watch_guide()
+            self._publish()
 
     @callback
     def async_start(self, publish: Callable[[], None]) -> CALLBACK_TYPE:
@@ -131,6 +153,7 @@ class LiveTV:
         self._closed = True
         self._cancel_timer()
         self._cancel_expiry()
+        self._mediathek.stop()
         if self._unsubscribe:
             self._unsubscribe()
             self._unsubscribe = None
@@ -150,14 +173,24 @@ class LiveTV:
             and state.state in ON_STATES
             and state.attributes.get("app_id") == APP_ID
         )
+        channel = _text(state.attributes.get("media_title")) if active else None
         if active == self.active:
-            return
-        self.active = active
+            # The TV names the channel on every switch, though not at all times.
+            if not channel or channel == self._tv_channel:
+                return
+            self._tv_channel = channel
+            if channel == self.broadcast.channel:
+                return
+        else:
+            self.active = active
+            self._tv_channel = channel
         self._generation += 1
         self._switched = False
         self._cancel_timer()
         self._cancel_expiry()
-        self.broadcast = Broadcast(reason="pending" if active else "not_live_tv")
+        self.broadcast = Broadcast(
+            channel=channel, reason="pending" if active else "not_live_tv"
+        )
         self._publish()
         self._schedule(0)
 
@@ -251,6 +284,7 @@ class LiveTV:
                 channel_id, name or _text(program.get("channelName")), program
             )
         )
+        self._watch_guide()
         return self._next_delay()
 
     def _broadcast(
