@@ -1,4 +1,4 @@
-"""Ask an LG webOS TV which broadcast it is showing."""
+"""Name the broadcast on the TV: asked from an LG, looked up for a Philips."""
 
 import asyncio
 import logging
@@ -17,6 +17,7 @@ from homeassistant.core import (
     State,
     callback,
 )
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_point_in_utc_time,
@@ -32,6 +33,9 @@ _LOGGER = logging.getLogger(__name__)
 
 APP_ID = "com.webos.app.livetv"
 APP_NAME = "Live-TV"
+# Integrations whose TVs can be followed.
+PHILIPS = "philips_js"
+TV_PLATFORMS = ("webostv", PHILIPS)
 # webostv reports more than "on" once the TV sends a media status.
 ON_STATES = frozenset({"on", "playing", "paused", "idle"})
 INTERVAL = 30
@@ -203,11 +207,7 @@ class LiveTV:
     def _follow(self, state: State | None) -> None:
         # The TV reports assumed_state while the picture runs, so that is no
         # reason to distrust it. A restored state is "unavailable" anyway.
-        active = bool(
-            state
-            and state.state in ON_STATES
-            and state.attributes.get("app_id") == APP_ID
-        )
+        active = bool(state and state.state in ON_STATES and self._shows_live_tv(state))
         channel = _text(state.attributes.get("media_title")) if active else None
         if active == self.active:
             # The TV names the channel on every switch, though not at all times.
@@ -230,6 +230,9 @@ class LiveTV:
         self._watch_guide()
         self._publish()
         self._schedule(0)
+
+    def _shows_live_tv(self, state: State) -> bool:
+        return state.attributes.get("app_id") == APP_ID
 
     @callback
     def _cancel_timer(self) -> None:
@@ -330,16 +333,32 @@ class LiveTV:
         if not (title := _text(program.get("programName"))):
             return Broadcast(channel_id, channel, reason="no_program")
         start, end = _time(program.get("startTime")), _time(program.get("endTime"))
-        series, episode = split_title(
-            title,
-            _duration(program.get("duration"), start, end),
-            dt_util.now().year,
-        )
-        found = Broadcast(
+        return self._titled(
             channel_id,
             channel,
             title,
             _text(program.get("description")),
+            start,
+            end,
+            _duration(program.get("duration"), start, end),
+        )
+
+    def _titled(
+        self,
+        channel_id: str | None,
+        channel: str | None,
+        title: str,
+        description: str | None,
+        start: datetime | None,
+        end: datetime | None,
+        duration: float | None,
+    ) -> Broadcast:
+        series, episode = split_title(title, duration, dt_util.now().year)
+        found = Broadcast(
+            channel_id,
+            channel,
+            title,
+            description,
             start,
             end,
             series,
@@ -396,3 +415,45 @@ class LiveTV:
             if left > 0:
                 return min(INTERVAL, left + AFTER_END)
         return INTERVAL
+
+
+class GuideLiveTV(LiveTV):
+    """A TV that only names the channel; the broadcaster's guide names the rest."""
+
+    def _shows_live_tv(self, state: State) -> bool:
+        return state.attributes.get("media_content_type") == "channel"
+
+    async def _read(self, generation: int) -> float:
+        channel = self._tv_channel
+        try:
+            found = await self._mediathek.current(channel, dt_util.utcnow())
+        except Exception as error:
+            if generation != self._generation:
+                return 0
+            return self._failed(error, channel, channel)
+        if generation != self._generation:
+            return 0
+        self._failing = False
+        self._cancel_expiry()
+        self._show(
+            self._titled(
+                channel,
+                channel,
+                found.title,
+                found.description,
+                found.start,
+                found.end,
+                _duration(None, found.start, found.end),
+            )
+            if found
+            else Broadcast(channel, channel, reason="no_program")
+        )
+        self._watch_guide()
+        return self._next_delay()
+
+
+def live_tv(hass: HomeAssistant, entry: ConfigEntry, reference: str) -> LiveTV:
+    """Pick the source that fits the integration of the selected TV."""
+    registered = er.async_get(hass).async_get(reference)
+    philips = registered is not None and registered.platform == PHILIPS
+    return (GuideLiveTV if philips else LiveTV)(hass, entry, reference)

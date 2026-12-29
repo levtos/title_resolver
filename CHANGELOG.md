@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.13.0
+
+- Live-TV funktioniert jetzt auch mit einem Philips-Fernseher. (#27)
+- Der Philips nennt nur den Sender. Die Sendung kommt deshalb aus dem Programm von Das Erste, WDR und ZDF; bei anderen Sendern steht nur der Sendername da.
+- Laufen beim WDR regionale Sendungen parallel, steht nur der gemeinsame Name da, etwa „Lokalzeit“.
+
 ## 0.12.0
 
 - Netflix ist jetzt freiwillig. Bei der Einrichtung wählst du mit oder ohne Netflix, ohne wird kein Cookie abgefragt. (#24)

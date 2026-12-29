@@ -27,7 +27,7 @@ from .const import (
 )
 from .coordinator import NetflixCoordinator
 from .live_tmdb import async_remove_stores
-from .live_tv import APP_ID, APP_NAME, LiveTV
+from .live_tv import APP_ID, APP_NAME, LiveTV, live_tv
 from .netflix import Viewing
 from .playback import reference_playback_state
 from .tmdb import ATTRIBUTION
@@ -48,7 +48,7 @@ async def async_setup_entry(
         if old := registry.async_get_entity_id("media_player", DOMAIN, NETFLIX):
             registry.async_remove(old)
     if television := entry.options.get(CONF_LIVE_TV_ENTITY):
-        source = LiveTV(hass, entry, television)
+        source = live_tv(hass, entry, television)
         await source.async_load()
         players.append(LiveTVPlayer(source, version))
     else:

@@ -50,6 +50,7 @@ from .const import (
     DOMAIN,
     NETFLIX,
 )
+from .live_tv import TV_PLATFORMS
 from .netflix import (
     NetflixAuthError,
     NetflixClient,
@@ -275,7 +276,7 @@ class ReferenceOptions(OptionsFlowWithReload):
                 errors[CONF_REFERENCE_ENTITY] = "self_reference"
             if television := user_input.get(CONF_LIVE_TV_ENTITY):
                 registered = registry.async_get(television)
-                if not registered or registered.platform != "webostv":
+                if not registered or registered.platform not in TV_PLATFORMS:
                     errors[CONF_LIVE_TV_ENTITY] = "not_webostv"
             data = dict(user_input)
             remove = data.pop(CONF_REMOVE_TMDB_TOKEN, False)
@@ -306,10 +307,10 @@ class ReferenceOptions(OptionsFlowWithReload):
                     vol.Optional(CONF_REFERENCE_ENTITY): selector,
                     vol.Optional(CONF_LIVE_TV_ENTITY): EntitySelector(
                         EntitySelectorConfig(
-                            filter={
-                                "domain": "media_player",
-                                "integration": "webostv",
-                            }
+                            filter=[
+                                {"domain": "media_player", "integration": platform}
+                                for platform in TV_PLATFORMS
+                            ]
                         )
                     ),
                     vol.Optional(

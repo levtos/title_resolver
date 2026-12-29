@@ -6,7 +6,7 @@ Home-Assistant-Custom-Integration, die das rohe Apple TV bereinigt und eine eind
 |---|---|
 | `media_player.title_resolver_apple_tv` | alle Apple-TV-Apps, bereinigt |
 | `media_player.title_resolver_netflix` | Netflix mit ausführlicher Diagnose, nur mit eingerichtetem Netflix |
-| `media_player.title_resolver_live_tv` | laufende Sendung bei Live-TV auf dem LG-Fernseher, nur mit ausgewähltem Fernseher |
+| `media_player.title_resolver_live_tv` | laufende Sendung bei Live-TV auf dem LG- oder Philips-Fernseher, nur mit ausgewähltem Fernseher |
 
 ## Installation
 
@@ -75,11 +75,24 @@ Home Assistant speichert das Token wie den Netflix-Cookie im Klartext in seinen 
 
 This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
 
-## Live-TV vom LG-Fernseher ab 0.9.0
+## Live-TV vom LG-Fernseher ab 0.9.0, vom Philips ab 0.13.0
 
 ### Einrichtung
 
 Du brauchst die Home-Assistant-Integration [LG webOS TV](https://www.home-assistant.io/integrations/webostv/). Öffne **Einstellungen → Geräte & Dienste → Title Resolver → Konfigurieren** und wähle unter **Fernseher für Live-TV** deinen Fernseher. Die Auswahl ist freiwillig. Entfernst du sie wieder, bleibt die alte Entität als nicht verfügbar stehen, bis du sie löschst.
+
+### Philips-Fernseher ab 0.13.0
+
+Du brauchst die Home-Assistant-Integration [Philips TV](https://www.home-assistant.io/integrations/philips_js/) und wählst den Fernseher an derselben Stelle aus.
+
+Der Philips meldet bei Live-TV nur den Sender. Die laufende Sendung liest der Resolver deshalb aus dem Programm von **Das Erste, WDR und ZDF**, nach Sender und Uhrzeit. Daraus folgt:
+
+- Bei anderen Sendern steht nur der Sendername da, `title_reason` ist `no_program`.
+- Die Angaben folgen dem geplanten Programm. Schaust du zeitversetzt oder wird kurzfristig umgeplant, kann die Sendung abweichen. Das Programm wird stündlich neu gelesen.
+- Laufen regionale Sendungen parallel, steht nur der gemeinsame Name da, etwa „Lokalzeit“, ohne Bild.
+- `app_id` ist wie beim LG `com.webos.app.livetv`, damit Automationen nur einen Wert kennen müssen.
+
+Die folgenden Abschnitte über Abfragen am Fernseher gelten für den LG.
 
 ### Was die Entität zeigt
 

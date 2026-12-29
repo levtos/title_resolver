@@ -16,13 +16,13 @@
           "remove_tmdb_token": "Gespeichertes TMDB-Token entfernen"
         },
         "data_description": {
-          "live_tv_entity": "Freiwillig. Wähle deinen LG-Fernseher mit webOS. Eine eigene Entität zeigt dann die laufende Sendung. Mit TMDB-Token wird der Titel der Sendung bei TMDB gesucht. Für Das Erste, WDR und ZDF holt er Bild und Beschreibung bei ARD und ZDF und sendet dafür nur Datum und Sender."
+          "live_tv_entity": "Freiwillig. Wähle deinen LG-Fernseher mit webOS oder deinen Philips-Fernseher. Eine eigene Entität zeigt dann die laufende Sendung. Mit TMDB-Token wird der Titel der Sendung bei TMDB gesucht. Für Das Erste, WDR und ZDF holt er Bild und Beschreibung bei ARD und ZDF und sendet dafür nur Datum und Sender."
         }
       }
     },
     "error": {
       "self_reference": "Wähle eine andere Integration als Title Resolver.",
-      "not_webostv": "Wähle einen Media-Player der Integration LG webOS TV.",
+      "not_webostv": "Wähle einen Media-Player der Integration LG webOS TV oder Philips TV.",
       "invalid_tmdb_token": "TMDB hat das Token abgelehnt. Verwende den API-Lesezugriffstoken, nicht den kurzen API-Schlüssel."
     }
   },

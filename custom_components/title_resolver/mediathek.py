@@ -55,6 +55,7 @@ class Programme:
     subtitle: str | None = None
     description: str | None = None
     image: str | None = None
+    end: datetime | None = None
 
 
 type Key = tuple[str, str, date]
@@ -100,6 +101,40 @@ def match(
     return min(found, key=lambda item: abs(item.start - start), default=None)
 
 
+def on_air(programmes: Iterable[Programme], now: datetime) -> Programme | None:
+    """Return the entry that is scheduled for this moment."""
+    running = [item for item in programmes if item.end and item.start <= now < item.end]
+    if not running:
+        return None
+    start = max(item.start for item in running)
+    latest = [item for item in running if item.start == start]
+    if len({plain(item.title) for item in latest}) == 1:
+        return latest[0]
+    # Regional programmes run side by side: only what they share is certain.
+    shared = []
+    for words in zip(*(item.title.split() for item in latest), strict=False):
+        if len(set(words)) > 1:
+            break
+        shared.append(words[0])
+    if not shared:
+        return None
+    return Programme(
+        latest[0].source,
+        start,
+        " ".join(shared),
+        end=min(item.end for item in latest),
+    )
+
+
+def _end(read: Callable[[], datetime]) -> datetime | None:
+    """A missing end only means the entry cannot be called current."""
+    try:
+        end = read()
+    except KeyError, TypeError, ValueError:
+        return None
+    return end if end.tzinfo else None
+
+
 def _text(value: object) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
@@ -134,6 +169,9 @@ def _ard(data: Any, channel: str) -> list[Programme]:
                             image=_web(image.replace("{width}", "1280"))
                             if isinstance(image, str)
                             else None,
+                            end=_end(
+                                lambda: datetime.fromisoformat(entry["broadcastEnd"])
+                            ),
                         )
                     )
     return programmes
@@ -176,6 +214,11 @@ def _zdf(data: Any, channel: str) -> list[Programme]:
                         brand=_text(entry.get("brandTitle")),
                         description=_text(entry.get("beschreibung")),
                         image=_zdf_image(entry.get("teaserBild")),
+                        end=_end(
+                            lambda: datetime.strptime(
+                                entry["airtimeEnd"], "%d.%m.%Y %H:%M"
+                            ).replace(tzinfo=BERLIN)
+                        ),
                     )
                 )
     return programmes
@@ -253,6 +296,36 @@ class Mediathek:
             )
             return
 
+    async def current(self, channel: str | None, now: datetime) -> Programme | None:
+        """Return what is scheduled now; raise if no guide can be read."""
+        if not (guide := source(channel)):
+            return None
+        for key in self._keys(*guide, now):
+            loaded = self._guides.get(key)
+            age = self._hass.loop.time() - loaded[0] if loaded else None
+            if loaded and age < FRESH and (found := on_air(loaded[1], now)):
+                return found
+            if self._hass.loop.time() < self._retry.get(key, 0):
+                if not loaded:
+                    raise ValueError("Guide not available")
+            elif age is None or age >= MISSED:
+                try:
+                    self._store(key, await self._fetch(*key))
+                except Exception:
+                    self._retry[key] = self._hass.loop.time() + FAILED
+                    # An older copy of the guide is better than none.
+                    if not loaded:
+                        raise
+            if found := on_air(self._guides[key][1], now):
+                return found
+        return None
+
+    def _store(self, key: Key, programmes: list[Programme]) -> None:
+        self._guides.pop(key, None)
+        self._guides[key] = (self._hass.loop.time(), programmes)
+        while len(self._guides) > CACHE_SIZE:
+            del self._guides[next(iter(self._guides))]
+
     @callback
     def stop(self) -> None:
         self._closed = True
@@ -274,10 +347,7 @@ class Mediathek:
                 )
         else:
             self._failing = False
-            self._guides.pop(key, None)
-            self._guides[key] = (self._hass.loop.time(), programmes)
-            while len(self._guides) > CACHE_SIZE:
-                del self._guides[next(iter(self._guides))]
+            self._store(key, programmes)
         finally:
             self._task = None
         if not self._closed:
