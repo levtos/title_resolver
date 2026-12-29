@@ -25,6 +25,7 @@ from .const import (
     NETFLIX,
 )
 from .coordinator import NetflixCoordinator
+from .live_tmdb import async_remove_stores
 from .live_tv import APP_ID, APP_NAME, LiveTV
 from .netflix import Viewing
 from .playback import reference_playback_state
@@ -40,7 +41,11 @@ async def async_setup_entry(
     version = str(integration.version)
     players = [NetflixPlayer(entry, version), AppleTVPlayer(entry, version)]
     if television := entry.options.get(CONF_LIVE_TV_ENTITY):
-        players.append(LiveTVPlayer(LiveTV(hass, entry, television), version))
+        source = LiveTV(hass, entry, television)
+        await source.async_load()
+        players.append(LiveTVPlayer(source, version))
+    else:
+        await async_remove_stores(hass, entry.entry_id)
     async_add_entities(players)
 
 
@@ -334,9 +339,9 @@ class LiveTVPlayer(MediaPlayerEntity):
 
     @property
     def media_image_url(self) -> str | None:
-        """Home Assistant loads the picture itself and serves it to clients."""
+        """The broadcaster's picture of this airing wins over the TMDB poster."""
         programme = self._source.programme
-        return programme.image if programme else None
+        return (programme and programme.image) or self._source.tmdb.poster
 
     @property
     def media_duration(self) -> int | None:
@@ -360,7 +365,10 @@ class LiveTVPlayer(MediaPlayerEntity):
     @property
     def attribution(self) -> str | None:
         programme = self._source.programme
-        return f"Bild und Text: {programme.source}" if programme else None
+        guide = f"Bild und Text: {programme.source}" if programme else None
+        if self._source.tmdb.tmdb_id is None:
+            return guide
+        return f"{guide}. {ATTRIBUTION}" if guide else ATTRIBUTION
 
     @property
     def media_series_title(self) -> str | None:
@@ -376,16 +384,26 @@ class LiveTVPlayer(MediaPlayerEntity):
 
     @property
     def media_content_type(self) -> MediaType | None:
-        return MediaType.TVSHOW if self._source.broadcast.series else None
+        if self._source.broadcast.series:
+            return MediaType.TVSHOW
+        kind = self._source.tmdb.kind
+        return MediaType(kind) if kind else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         broadcast = self._source.broadcast
         programme = self._source.programme
+        found = self._source.tmdb
         start, end = broadcast.start, broadcast.end
         observed = broadcast.observed_at
         return {
-            "media_kind": "tvshow" if broadcast.series else "unknown",
+            "media_kind": "tvshow" if broadcast.series else found.kind or "unknown",
+            "tmdb_id": found.tmdb_id,
+            "tmdb_season": found.season,
+            "tmdb_episode": found.episode,
+            "first_aired": found.first_aired.isoformat() if found.first_aired else None,
+            "tmdb_episode_reason": found.reason,
+            "poster_reason": found.poster_reason,
             "raw_title": broadcast.raw_title,
             "subtitle": programme.subtitle if programme else None,
             # The guide usually says more than the TV does.

@@ -3,7 +3,7 @@
     "step": {
       "init": {
         "title": "Wiedergabe-Referenz auswählen",
-        "description": "Wähle die Media-Player-Entität deines Apple TV. Ohne Referenz werden keine aktuellen Titel angezeigt.\n\nMit einem API-Lesezugriffstoken von [TMDB](https://www.themoviedb.org/settings/api) erkennt der Resolver Filme und Serien auch bei Apps, die die Medienart nicht melden. Außerdem holt er für Netflix-Titel ein Poster. Dafür sendet er diese Titel an TMDB. Titel aus AirPlay, Fotos, stashyTV und Live-TV werden nie gesendet. Das Token wird im Klartext in der Home-Assistant-Konfiguration gespeichert.\n\n{tmdb_notice}",
+        "description": "Wähle die Media-Player-Entität deines Apple TV. Ohne Referenz werden keine aktuellen Titel angezeigt.\n\nMit einem API-Lesezugriffstoken von [TMDB](https://www.themoviedb.org/settings/api) erkennt der Resolver Filme und Serien auch bei Apps, die die Medienart nicht melden. Außerdem holt er für Netflix-Titel ein Poster. Dafür sendet er diese Titel an TMDB. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Ist ein Fernseher für Live-TV gewählt, gehen auch dessen Sendungstitel an TMDB. Das Token wird im Klartext in der Home-Assistant-Konfiguration gespeichert.\n\n{tmdb_notice}",
         "data": {
           "reference_entity": "Media-Player-Referenz",
           "live_tv_entity": "Fernseher für Live-TV",
@@ -16,7 +16,7 @@
           "remove_tmdb_token": "Gespeichertes TMDB-Token entfernen"
         },
         "data_description": {
-          "live_tv_entity": "Freiwillig. Wähle deinen LG-Fernseher mit webOS. Eine eigene Entität zeigt dann die laufende Sendung. Diese Titel werden nie an TMDB gesendet. Für Das Erste, WDR und ZDF holt er Bild und Beschreibung bei ARD und ZDF und sendet dafür nur Datum und Sender."
+          "live_tv_entity": "Freiwillig. Wähle deinen LG-Fernseher mit webOS. Eine eigene Entität zeigt dann die laufende Sendung. Mit TMDB-Token wird der Titel der Sendung bei TMDB gesucht. Für Das Erste, WDR und ZDF holt er Bild und Beschreibung bei ARD und ZDF und sendet dafür nur Datum und Sender."
         }
       }
     },

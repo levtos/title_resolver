@@ -7,7 +7,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http import HTTPStatus
 from typing import Any
 
@@ -107,6 +107,13 @@ def _poster(matches: list[dict[str, Any]]) -> str | None:
 
 def _valid_id(value: Any) -> int | None:
     return value if type(value) is int and value > 0 else None
+
+
+def _date(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except TypeError, ValueError:
+        return None
 
 
 def _match_id(matches: list[dict[str, Any]]) -> int | None:
@@ -226,13 +233,42 @@ class TmdbClient:
             )
         return episodes
 
+    async def seasons(self, series_id: int) -> dict[int, date | None]:
+        """Return each season of a series with the day it started."""
+        payload = await self._get(f"tv/{series_id}")
+        rows = payload.get("seasons")
+        if not isinstance(rows, list):
+            raise TmdbError
+        return {
+            row["season_number"]: _date(row.get("air_date"))
+            for row in rows
+            if isinstance(row, dict)
+            and type(row.get("season_number")) is int
+            and row["season_number"] >= 0
+        }
+
+    async def air_dates(self, series_id: int, season: int) -> list[tuple[int, date]]:
+        """Return the dated episodes of one season."""
+        payload = await self._get(f"tv/{series_id}/season/{season}")
+        rows = payload.get("episodes")
+        if not isinstance(rows, list):
+            raise TmdbError
+        return [
+            (number, aired)
+            for row in rows
+            if isinstance(row, dict)
+            and (number := _valid_id(row.get("episode_number")))
+            and (aired := _date(row.get("air_date")))
+        ]
+
     async def _matches(
-        self, kind: str, title: str, language: str
+        self, kind: str, title: str, language: str, year: int | None = None
     ) -> list[dict[str, Any]]:
-        payload = await self._get(
-            f"search/{kind}",
-            {"query": title[:256], "language": language, "include_adult": "false"},
-        )
+        params = {"query": title[:256], "language": language, "include_adult": "false"}
+        if year:
+            field = "primary_release_year" if kind == "movie" else "first_air_date_year"
+            params[field] = str(year)
+        payload = await self._get(f"search/{kind}", params)
         rows = payload.get("results")
         if not isinstance(rows, list):
             raise TmdbError
@@ -273,10 +309,12 @@ class TmdbClient:
             runtimes.append(None)
         return tuple(runtimes)
 
-    async def lookup(self, title: str, language: str) -> Result:
+    async def lookup(
+        self, title: str, language: str, year: int | None = None
+    ) -> Result:
         """Search films and series; load runtimes only for a shared title."""
-        movies = await self._matches("movie", title, language)
-        shows = await self._matches("tv", title, language)
+        movies = await self._matches("movie", title, language, year)
+        shows = await self._matches("tv", title, language, year)
         metadata = {
             "movie_poster": _poster(movies),
             "show_poster": _poster(shows),
@@ -293,14 +331,16 @@ class TmdbClient:
             return Result(
                 (None,) if movies else (), (None,) if shows else (), **metadata
             )
-        return await self._lookup_short(title, language)
+        return await self._lookup_short(title, language, year)
 
-    async def _lookup_short(self, title: str, language: str) -> Result:
+    async def _lookup_short(
+        self, title: str, language: str, year: int | None
+    ) -> Result:
         """A shortened title only ever proves a series without a namesake film."""
         if (
             (short := short_title(title))
-            and (shows := await self._matches("tv", short, language))
-            and not await self._matches("movie", short, language)
+            and (shows := await self._matches("tv", short, language, year))
+            and not await self._matches("movie", short, language, year)
         ):
             return Result(
                 shows=(None,),
@@ -311,8 +351,10 @@ class TmdbClient:
         return Result()
 
 
-def kind_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
-    return Store(hass, 1, f"title_resolver.tmdb.{entry_id}", atomic_writes=True)
+def kind_store(
+    hass: HomeAssistant, entry_id: str, name: str = "tmdb"
+) -> Store[dict[str, Any]]:
+    return Store(hass, 1, f"title_resolver.{name}.{entry_id}", atomic_writes=True)
 
 
 def _valid_runtimes(value: Any) -> bool:
@@ -323,6 +365,8 @@ def _valid_runtimes(value: Any) -> bool:
 
 class KindLookup:
     """Keep results and run at most one lookup at a time, apart from playback."""
+
+    STORE = "tmdb"
 
     def __init__(
         self,
@@ -337,7 +381,7 @@ class KindLookup:
             TmdbClient(async_get_clientsession(hass), token) if token else None
         )
         self._changed = changed
-        self._store = kind_store(hass, entry.entry_id)
+        self._store = kind_store(hass, entry.entry_id, self.STORE)
         self._titles: dict[str, dict[str, Any]] = {}
         self._candidate: Candidate | None = None
         self._timer: CALLBACK_TYPE | None = None
@@ -380,6 +424,10 @@ class KindLookup:
         self._cancel_timer()
         if self._task:
             self._task.cancel()
+
+    @property
+    def client(self) -> TmdbClient | None:
+        return self._client
 
     @property
     def status(self) -> str:
@@ -535,11 +583,14 @@ class KindLookup:
             row["content"] = seen
         return True
 
+    async def _search(self, title: str, language: str) -> Result:
+        return await self._client.lookup(title, language)
+
     async def _lookup(self, candidate: Candidate) -> None:
         try:
             language = self._hass.config.language
             key = self._key(candidate.title)
-            result = await self._client.lookup(
+            result = await self._search(
                 candidate.title, {"de": "de-DE", "en": "en-US"}.get(language, language)
             )
         except TmdbAuthError:
