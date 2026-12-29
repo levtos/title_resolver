@@ -28,6 +28,7 @@ CHANNELS = (
     (re.compile(r"wdr( fernsehen)?( hd)?( .+)?"), ("ARD", "wdr")),
     (re.compile(r"zdf( hd)?"), ("ZDF", "ZDF")),
 )
+ARD_CHANNELS = ("daserste", "wdr")
 BERLIN = ZoneInfo("Europe/Berlin")
 # A guide day runs into the early morning of the next one.
 DAY_STARTS = timedelta(hours=5, minutes=30)
@@ -65,7 +66,11 @@ def source(channel: str | None) -> tuple[str, str] | None:
     return next((found for known, found in CHANNELS if known.fullmatch(name)), None)
 
 
-def _plain(title: str | None) -> str:
+def guide_day(start: datetime) -> date:
+    return (start.astimezone(BERLIN) - DAY_STARTS).date()
+
+
+def plain(title: str | None) -> str:
     """Compare titles without episode number, punctuation and case."""
     return re.sub(r"[\W_]+", "", re.sub(r"\(\d+\)\s*$", "", title or "")).casefold()
 
@@ -74,23 +79,21 @@ def match(
     programmes: Iterable[Programme], title: str, start: datetime
 ) -> Programme | None:
     """Pick the entry with this title near this start, or none when in doubt."""
-    wanted = _plain(title)
+    wanted = plain(title)
     near = [item for item in programmes if abs(item.start - start) <= TOLERANCE]
-    found = [
-        item for item in near if wanted in {_plain(item.title), _plain(item.brand)}
-    ]
+    found = [item for item in near if wanted in {plain(item.title), plain(item.brand)}]
     if not found:
         found = [
             item
             for item in near
-            if min(len(wanted), len(_plain(item.title))) >= PREFIX_LENGTH
+            if min(len(wanted), len(plain(item.title))) >= PREFIX_LENGTH
             and (
-                _plain(item.title).startswith(wanted)
-                or wanted.startswith(_plain(item.title))
+                plain(item.title).startswith(wanted)
+                or wanted.startswith(plain(item.title))
             )
         ]
         # Regional programmes start together and share their first word.
-        if len({_plain(item.title) for item in found}) > 1:
+        if len({plain(item.title) for item in found}) > 1:
             return None
     if not wanted:
         return None
@@ -190,13 +193,15 @@ class Mediathek:
         self._guides: dict[Key, tuple[float, list[Programme]]] = {}
         self._retry: dict[Key, float] = {}
         self._task: asyncio.Task | None = None
+        # The broadcasters are asked for one guide at a time.
+        self._lock = asyncio.Lock()
         self._failing = False
         self._closed = False
 
     @staticmethod
     def _keys(provider: str, channel: str, start: datetime) -> list[Key]:
         local = start.astimezone(BERLIN)
-        days = dict.fromkeys(((local - DAY_STARTS).date(), local.date()))
+        days = dict.fromkeys((guide_day(start), local.date()))
         return [(provider, channel, day) for day in days]
 
     @callback
@@ -211,6 +216,16 @@ class Mediathek:
                 if found := match(self._guides[key][1], title, start):
                     return found
         return None
+
+    @callback
+    def status(self, channel: str | None, start: datetime | None) -> str | None:
+        """Whether the guide of this broadcast is read, pending or failed."""
+        if not (guide := source(channel)) or not start:
+            return None
+        keys = self._keys(*guide, start)
+        if any(key in self._guides for key in keys):
+            return "loaded"
+        return "failed" if any(key in self._retry for key in keys) else "pending"
 
     @callback
     def watch(
@@ -273,8 +288,24 @@ class Mediathek:
             url, params = ARD_URL, {"day": day.isoformat(), "channelIds": channel}
         else:
             url, params = ZDF_URL.format(day=day.isoformat()), None
+        data = json.loads(await self._read(url, params))
+        return (_ard if provider == "ARD" else _zdf)(data, channel)
+
+    async def fetch_ard(self, day: date) -> list[tuple[str, Programme]]:
+        """Read one day of both ARD channels; empty if ARD no longer has it."""
+        params = {"day": day.isoformat(), "channelIds": ",".join(ARD_CHANNELS)}
+        if not (body := await self._read(ARD_URL, params)).strip():
+            return []
+        data = json.loads(body)
+        return [
+            (channel, programme)
+            for channel in ARD_CHANNELS
+            for programme in _ard(data, channel)
+        ]
+
+    async def _read(self, url: str, params: dict[str, str] | None) -> bytearray:
         body = bytearray()
-        async with asyncio.timeout(TIMEOUT):
+        async with self._lock, asyncio.timeout(TIMEOUT):
             async with async_get_clientsession(self._hass).get(
                 url, params=params
             ) as response:
@@ -284,5 +315,4 @@ class Mediathek:
                     body += chunk
                     if len(body) > SIZE_LIMIT:
                         raise ValueError("Guide too large")
-        data = json.loads(body)
-        return (_ard if provider == "ARD" else _zdf)(data, channel)
+        return body

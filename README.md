@@ -45,7 +45,7 @@ Das Apple TV meldet zeitweise eine alte pausierte App, obwohl eine andere läuft
 
 ### Medienart und Poster über TMDB
 
-Manche Apps melden nicht, ob ein Film oder eine Serie läuft. Mit einem [API-Lesezugriffstoken von TMDB](https://www.themoviedb.org/settings/api) schlägt der Resolver das nach. Trage es unter **Konfigurieren** ein. Dafür sendet er den Titel an TMDB, einmal je Titel. Findet TMDB einen Titel mit Untertitel nicht, sucht der Resolver einmal mit dem Teil vor ` - `, ` – ` oder `: `. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Ohne Token oder bei einem Ausfall fehlen nur Medienart und Poster.
+Manche Apps melden nicht, ob ein Film oder eine Serie läuft. Mit einem [API-Lesezugriffstoken von TMDB](https://www.themoviedb.org/settings/api) schlägt der Resolver das nach. Trage es unter **Konfigurieren** ein. Dafür sendet er den Titel an TMDB, einmal je Titel. Findet TMDB einen Titel mit Untertitel nicht, sucht der Resolver einmal mit dem Teil vor ` - `, ` – ` oder `: `. Titel aus AirPlay, Fotos und stashyTV werden nie gesendet. Seit 0.11.0 gehen mit Token auch die Sendungstitel aus [Live-TV](#tmdb-für-live-tv-ab-0110) an TMDB. Ohne Token oder bei einem Ausfall fehlen nur Medienart und Poster.
 
 Seit 0.7.0 liefert `media_player.title_resolver_apple_tv` bei Netflix auch ein Poster. Der Titel kommt weiter aus dem Netflix-Verlauf. Mit Token sucht der Resolver den Seriennamen oder Filmtitel dazu bei TMDB, sobald er zehn Sekunden spielt. Bei Serien ist es das Poster der Serie, nicht der Folge. Titel anderer Apps, die ohnehin nachgeschlagen werden, bekommen ihr Poster ohne zusätzliche Suche. Home Assistant lädt das Bild von TMDB und gibt es selbst an deine Geräte weiter.
 
@@ -85,11 +85,13 @@ Bei Live-TV ist der Status `playing`, sonst `off`. Dazu kommen `app_id` `com.web
 
 | Attribut | Bedeutung |
 |---|---|
-| `media_kind` | `tvshow` bei erkannter Folge, sonst `unknown` |
+| `media_kind` | `tvshow` bei erkannter Folge, sonst nach TMDB `movie` oder `tvshow`, sonst `unknown` |
 | `raw_title` | Titel, wie der Fernseher ihn meldet |
 | `description` | Beschreibung aus der Mediathek, sonst die des Fernsehers |
 | `subtitle` | Untertitel oder Folgentitel aus dem ARD-Programm |
 | `metadata_source` | `ARD` oder `ZDF`, wenn Zusatzangaben gefunden wurden |
+| `tmdb_id`, `poster_reason` | TMDB-Kennung und Grund zum Poster, [siehe unten](#tmdb-für-live-tv-ab-0110) |
+| `tmdb_season`, `tmdb_episode`, `first_aired`, `tmdb_episode_reason` | Staffel und Folge nach TMDB, Tag der Erstausstrahlung und Stand der Suche |
 | `program_start`, `program_end` | Beginn und Ende der Sendung in UTC |
 | `observed_at` | wann der Resolver die Sendung zuerst gesehen hat |
 | `title_reason` | warum der Titel leer ist, sonst leer |
@@ -117,7 +119,39 @@ Bei allen Sendern liefern `media_duration`, `media_position` und `media_position
 
 Meldet der Fernseher einen neuen Sendernamen, fragt der Resolver sofort und verwirft Antworten zum alten Sender. Der Fernseher meldet den Namen nicht zu jeder Zeit, deshalb bleiben die regelmäßigen Abfragen.
 
-Der Resolver fragt nur, solange der Fernseher eingeschaltet ist und Live-TV zeigt: sofort beim Wechsel, danach alle 30 Sekunden und kurz nach dem gemeldeten Ende. Als eingeschaltet gelten `on`, `playing`, `paused` und `idle`. Er nutzt `webostv.command` mit `tv/getCurrentChannel` und `tv/getChannelCurrentProgramInfo`, nie zwei Abfragen gleichzeitig und jede mit zehn Sekunden Zeitlimit. Schaltest du zwischen beiden um, verwirft er die Antwort und fragt kurz danach erneut. Nach einem Abruffehler bleibt der letzte Titel höchstens bis zum gemeldeten Ende. Titel aus Live-TV werden nicht an TMDB gesendet.
+Der Resolver fragt nur, solange der Fernseher eingeschaltet ist und Live-TV zeigt: sofort beim Wechsel, danach alle 30 Sekunden und kurz nach dem gemeldeten Ende. Als eingeschaltet gelten `on`, `playing`, `paused` und `idle`. Er nutzt `webostv.command` mit `tv/getCurrentChannel` und `tv/getChannelCurrentProgramInfo`, nie zwei Abfragen gleichzeitig und jede mit zehn Sekunden Zeitlimit. Schaltest du zwischen beiden um, verwirft er die Antwort und fragt kurz danach erneut. Nach einem Abruffehler bleibt der letzte Titel höchstens bis zum gemeldeten Ende.
+
+### TMDB für Live-TV ab 0.11.0
+
+**Mit eingetragenem TMDB-Token sendet der Resolver die Titel aus Live-TV an TMDB.** Bisher wurden sie nie gesendet. Gesucht wird der Name ohne Folgennummer, einmal je Titel, nachdem er zehn Sekunden zu sehen war. Ohne Token passiert nichts davon.
+
+- **Ohne Folgennummer** gibt es Kennung, Poster und Medienart nur, wenn die Suche zusammen mit der Sendedauer eindeutig ist. Eine Jahreszahl im Titel grenzt die Suche ein.
+- **Bild:** zuerst das Bild des Senders, sonst das TMDB-Poster. `poster_reason` bedeutet dasselbe [wie beim Apple TV](#medienart-und-poster-über-tmdb).
+- **`media_series_title`, `media_episode` und `media_title`** bleiben, wie der Fernseher sie meldet. Die TMDB-Zählung steht nur in den `tmdb_`-Attributen.
+
+#### Staffel und Folge
+
+Die Nummer des Fernsehers zählt anders als TMDB und beweist allein nichts. Für Sendungen mit Folgennummer auf **Das Erste und WDR** sucht der Resolver deshalb den Tag der Erstausstrahlung:
+
+- **Wiederholung:** Derselbe Untertitel derselben Sendung lief an einem früheren Tag. Es zählt der früheste.
+- **Neue Folge:** Kein früherer Tag passt, und alle anderen Ausstrahlungen der Sendung an diesem Tag sind belegte Wiederholungen.
+- Ein Untertitel beweist nichts, wenn er leer ist, mit verschiedenen Beschreibungen vorkommt oder an zwei Tagen auf demselben Sendeplatz lief.
+- Lief der früheste Treffer auf einem Sendeplatz, der auch Wiederholungen zeigt, oder am ältesten bekannten Tag, bleibt das Ergebnis leer.
+- TMDB muss an diesem Tag genau eine Folge kennen.
+
+Dafür baut der Resolver einen Index aus den ARD-Tagesprogrammen: je Ausstrahlung Sendung, Sender, Uhrzeit und Prüfsummen von Untertitel und Beschreibung. Er lädt ihn erst, wenn so eine Sendung läuft, höchstens 35 Tage zurück, nie zwei Abfragen gleichzeitig, mit zwei Sekunden Abstand und jeden vergangenen Tag nur einmal. **ARD hält derzeit nur etwa drei Wochen vor.** Ältere Erstausstrahlungen lassen sich deshalb erst belegen, wenn der Index über die Zeit gewachsen ist. Unter 14 Tagen Verlauf wird nichts behauptet.
+
+Eine belegte Zuordnung aus Sendung und Fernsehnummer wird gespeichert und bei Wiederholungen direkt genutzt, auch auf Sendern ohne Programmdaten. Widerspricht ein späterer Beleg, wird sie verworfen. TMDB-Angaben bleiben höchstens 180 Tage gespeichert. Wählst du den Fernseher ab oder entfernst du die Integration, werden sie gelöscht.
+
+| `tmdb_episode_reason` | Bedeutung |
+|---|---|
+| `matched` | über den Tag der Erstausstrahlung belegt |
+| `remembered` | früher belegt, aus dem Speicher |
+| `pending` | Suche oder Index läuft noch |
+| `no_guide` | kein ARD-Programm für diesen Sender oder diese Sendung |
+| `ambiguous` | nicht eindeutig |
+| `not_found` | TMDB kennt die Sendung oder die Folge dieses Tages nicht |
+| leer | keine Folgennummer oder kein Token |
 
 ## Zuverlässigkeit ab 0.5.0
 

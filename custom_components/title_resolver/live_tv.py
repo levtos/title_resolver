@@ -24,6 +24,8 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
+from .const import CONF_TMDB_TOKEN
+from .live_tmdb import LiveMatch, Match
 from .mediathek import Mediathek, Programme
 
 _LOGGER = logging.getLogger(__name__)
@@ -120,6 +122,17 @@ class LiveTV:
         # The channel name the TV entity last reported.
         self._tv_channel: str | None = None
         self._mediathek = Mediathek(hass, entry, self._guide_changed)
+        self._tmdb = LiveMatch(
+            hass,
+            entry,
+            entry.options.get(CONF_TMDB_TOKEN),
+            self._mediathek,
+            self._guide_changed,
+        )
+
+    async def async_load(self) -> None:
+        """Read the stored TMDB results before the first broadcast."""
+        await self._tmdb.async_load()
 
     @property
     def programme(self) -> Programme | None:
@@ -127,10 +140,31 @@ class LiveTV:
         shown = self.broadcast
         return self._mediathek.find(shown.channel, shown.raw_title, shown.start)
 
+    @property
+    def tmdb(self) -> Match:
+        """Return what TMDB knows about the broadcast that is shown."""
+        shown = self.broadcast
+        start, end = shown.start, shown.end
+        return self._tmdb.match(
+            shown.series or shown.raw_title,
+            shown.episode,
+            shown.channel,
+            start,
+            (end - start).total_seconds() if start and end and end > start else None,
+            self.programme,
+        )
+
     @callback
     def _watch_guide(self) -> None:
         shown = self.broadcast
         self._mediathek.watch(shown.channel, shown.raw_title, shown.start)
+        self._tmdb.watch(
+            shown.series or shown.raw_title,
+            shown.episode,
+            shown.channel,
+            shown.start,
+            self.programme,
+        )
 
     @callback
     def _guide_changed(self) -> None:
@@ -154,6 +188,7 @@ class LiveTV:
         self._cancel_timer()
         self._cancel_expiry()
         self._mediathek.stop()
+        self._tmdb.stop()
         if self._unsubscribe:
             self._unsubscribe()
             self._unsubscribe = None
@@ -191,6 +226,8 @@ class LiveTV:
         self.broadcast = Broadcast(
             channel=channel, reason="pending" if active else "not_live_tv"
         )
+        # Nothing of the old channel is left to look up.
+        self._watch_guide()
         self._publish()
         self._schedule(0)
 

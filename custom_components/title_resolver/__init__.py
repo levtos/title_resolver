@@ -8,6 +8,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from .const import CONF_COOKIE
 from .coordinator import NetflixCoordinator
 from .insights_runtime import period_store
+from .live_tmdb import async_remove_stores
 from .tmdb import kind_store
 
 type TitleResolverEntry = ConfigEntry[NetflixCoordinator]
@@ -39,3 +40,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Drop stored lookups together with the setup."""
     await kind_store(hass, entry.entry_id).async_remove()
     await period_store(hass, entry.entry_id).async_remove()
+    await async_remove_stores(hass, entry.entry_id)

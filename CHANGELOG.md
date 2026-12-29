@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## 0.11.0
+
+- **Neu: Mit TMDB-Token gehen jetzt auch Titel aus Live-TV an TMDB**, einmal je Titel. Bisher wurden sie nie gesendet. Ohne Token bleibt alles wie in 0.10.0. (#23)
+- Live-TV nennt die TMDB-Kennung und zeigt ein Poster, wenn es kein Bild vom Sender gibt. Titel ohne Folgennummer bekommen das nur bei einem eindeutigen Treffer.
+- Bei Sendungen mit Folgennummer auf Das Erste und WDR ermittelt der Resolver Staffel und Folge nach TMDB über den Tag der Erstausstrahlung. Dafür merkt er sich das ARD-Programm der letzten Wochen. Ist es nicht sicher, bleibt es leer.
+- Einmal belegte Folgen erkennt er bei Wiederholungen wieder, auch auf anderen Sendern.
+- Titel, Serie und Folgennummer vom Fernseher bleiben unverändert.
+
 ## 0.10.0
 
 - Schaltest du um, zeigt Live-TV die neue Sendung sofort, sobald dein Fernseher den Sender meldet. Die Abfrage alle 30 Sekunden bleibt als Rückfall. (#21)
